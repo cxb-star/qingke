@@ -1,0 +1,53 @@
+// 职责：所有接口类型集中定义。未由后端契约确认的字段集中在 adapters.ts 标注 ASSUMPTION，这里只放形状。
+export interface ChatRequest {
+  user_id: string;
+  tenant_id?: string;
+  session_id: string;
+  question: string;
+}
+
+export interface ChatResponse {
+  answer: string;
+  sources: string[];
+  confidence: number;
+  ticket_no: string | null;
+  need_human: boolean;
+  marked_reference: boolean;
+}
+
+/** SSE 中间帧（契约确认）：chunk 分片 + done 标志；error 帧携带结构化错误码 */
+export interface SseChunkEvent {
+  chunk?: string;
+  done?: boolean;
+  confidence?: number;
+  need_human?: boolean;
+  sources?: string[];
+  ticket_no?: string;
+  /** 结构化错误码：unauthorized(401) / rate_limited(429) / server(5xx) / 其他 */
+  error?: string;
+  /** 429 退避时长（ms） */
+  retry_after_ms?: number;
+}
+
+export interface TransitionRequest {
+  ticket_no?: string;
+  status: string;
+  tenant_id?: string;
+}
+
+// ---- 以下为工单列表字段的 ASSUMPTION（后端契约未给出，见 adapters.ts）----
+export type TicketStatus = "open" | "assigned" | "in_progress" | "resolved" | "closed";
+
+export interface Ticket {
+  ticket_no: string;
+  status: TicketStatus;
+  priority: "low" | "normal" | "high";
+  created_at: string;
+  session_id?: string;
+  question?: string;
+  owner?: string;
+}
+
+export type Channel = "direct" | "mcp";
+
+export type HealthStatus = "ok" | "slow" | "down";

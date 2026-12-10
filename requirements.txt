@@ -1,0 +1,21 @@
+fastapi>=0.115
+uvicorn>=0.30
+langgraph>=0.3
+
+qdrant-client>=1.10
+
+
+redis>=5.0
+httpx>=0.27
+prometheus-client>=0.20
+langfuse>=4.0
+pydantic>=2.0
+python-dotenv>=1.0
+
+# ── 运维：S3/OSS 审计日志冷备（scripts/backup_to_s3.py）──────────────
+boto3>=1.35
+
+# ── test/dev：fakeredis 供本地开发兜底，pytest 跑全量测试 ─────────
+fakeredis>=2.0
+pytest>=8.0
+pytest-asyncio>=0.23

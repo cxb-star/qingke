@@ -1,0 +1,67 @@
+/* 职责：主题变量 + Tailwind 入口 + 页面滚动模型 + reduced-motion 全局兜底。
+   页面滚动统一收口在 RouteTransition（h-[100dvh] overflow-y-auto），
+   html/body 锁死 100vh 不可滚，避免双滚动条。 */
+@tailwind base;
+@tailwind components;
+@tailwind utilities;
+
+:root {
+  color-scheme: light;
+  --c-primary: #2f55e8;
+  --c-primary-strong: #2748c8;
+  --c-primary-soft: #e8eeff;
+  --c-success: #1a9e6e;
+  --c-warn: #d97706;
+  --c-danger: #dc3d43;
+  --bg: #f6f7fb;
+  --surface: #ffffff;
+  --surface-2: #eef0f7;
+  --text: #1a1d26;
+  --text-2: #5c6270;
+  --border: #e4e7f0;
+  --shadow-1: 0 1px 2px rgba(26, 29, 38, 0.06);
+  --shadow-2: 0 8px 28px rgba(26, 29, 38, 0.10);
+  --t-micro: 120ms;
+  --t-base: 220ms;
+  --t-macro: 360ms;
+  --ease: cubic-bezier(0.2, 0.8, 0.2, 1);
+}
+
+[data-theme="dark"] {
+  color-scheme: dark;
+  --c-primary: #7b93ff;
+  --c-primary-strong: #8fa0ff;
+  --c-primary-soft: #1d2140;
+  --c-success: #2fbf8f;
+  --c-warn: #f0a13c;
+  --c-danger: #ff6b71;
+  --bg: #0e1015;
+  --surface: #161922;
+  --surface-2: #1e2230;
+  --text: #e8eaf2;
+  --text-2: #9aa1b3;
+  --border: #2a2f40;
+  --shadow-1: 0 1px 2px rgba(0, 0, 0, 0.4);
+  --shadow-2: 0 10px 32px rgba(0, 0, 0, 0.5);
+}
+
+* { box-sizing: border-box; }
+html, body { height: 100%; overflow: hidden; }
+#root { height: 100%; }
+body {
+  margin: 0;
+  background: var(--bg);
+  color: var(--text);
+  font-family: -apple-system, "SF Pro Text", "Segoe UI", "PingFang SC", "Microsoft YaHei", system-ui, sans-serif;
+  font-size: 15px;
+  -webkit-font-smoothing: antialiased;
+  transition: background-color var(--t-base) var(--ease), color var(--t-base) var(--ease);
+}
+
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after {
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+    scroll-behavior: auto !important;
+  }
+}

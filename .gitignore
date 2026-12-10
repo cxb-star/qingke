@@ -1,0 +1,52 @@
+# Python
+__pycache__/
+*.py[cod]
+*.class
+*.so
+.Python
+*.egg-info/
+dist/
+build/
+.pytest_cache/
+.mypy_cache/
+.ruff_cache/
+
+# Virtual env
+venv/
+env/
+.venv/
+
+# Env files ( secrets )
+.env
+!.env.example
+
+# Data / DB
+data/chroma/
+data/qdrant/
+
+# IDE
+.vscode/
+.idea/
+*.swp
+*.swo
+
+# OS
+.DS_Store
+Thumbs.db
+
+# Node / Frontend
+web/node_modules/
+web/dist/
+web/.vite/
+web/tsconfig.tsbuildinfo
+
+# Logs
+*.err
+*.log
+uvicorn.err
+
+# Verification / scratch scripts (keep .py but exclude raw outputs)
+_verification/__pycache__/
+
+# Archify
+.archify/

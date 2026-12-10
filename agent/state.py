@@ -1,0 +1,44 @@
+"""AgentState 定义：全链路共享状态。"""
+from typing import TypedDict, Annotated
+from operator import add
+
+
+class AgentState(TypedDict, total=False):
+    # 基础
+    user_id: str
+    tenant_id: str
+    session_id: str
+    question: str
+    trace_id: str
+
+    # 意图识别
+    intent: str
+    tier: str  # "rule" | "vector" | "llm"
+    confidence: float
+
+    # 检索
+    retrieved_docs: Annotated[list[dict], add]
+    rerank_score: float
+    sources: Annotated[list[str], add]
+
+    # 生成
+    answer: str
+    marked_reference: bool  # 0.4<=c<0.7 时标注"仅供参考"
+
+    # 兜底
+    clarify_round: int
+    need_human: bool
+
+    # 工单
+    ticket_no: str | None
+    created_ticket: bool
+
+    # 运行时注入（不进 LangGraph 序列化）
+    llm: object
+    retriever: object
+    ticket_store: object
+    fallback: object
+
+    # 追踪
+    trace: Annotated[list[dict], add]
+    latency_ms: float

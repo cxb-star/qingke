@@ -1,0 +1,415 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>倾客 · 企业级客服 Agent</title>
+<style>
+  :root {
+    --bg: #f5f7fa;
+    --panel: #ffffff;
+    --text: #1a1d29;
+    --muted: #6b7280;
+    --border: #e5e7eb;
+    --accent: #2563eb;
+    --accent-light: #eff6ff;
+    --success: #16a34a;
+    --warn: #d97706;
+    --danger: #dc2626;
+    --radius: 8px;
+    --shadow: 0 1px 3px rgba(0,0,0,0.08);
+  }
+  * { margin: 0; padding: 0; box-sizing: border-box; }
+  body {
+    font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", "PingFang SC", "Microsoft YaHei", sans-serif;
+    background: var(--bg);
+    color: var(--text);
+    height: 100vh;
+    display: flex;
+    flex-direction: column;
+  }
+  /* Header */
+  header {
+    background: var(--panel);
+    border-bottom: 1px solid var(--border);
+    padding: 10px 20px;
+    display: flex;
+    align-items: center;
+    gap: 12px;
+    flex-wrap: wrap;
+  }
+  header h1 { font-size: 15px; font-weight: 600; white-space: nowrap; }
+  .header-status { font-size: 12px; color: var(--muted); }
+  .header-status.ok { color: var(--success); }
+  .header-status.err { color: var(--danger); }
+  .spacer { flex: 1; }
+  .btn {
+    padding: 6px 14px;
+    border-radius: 6px;
+    font-size: 13px;
+    cursor: pointer;
+    border: 1px solid var(--border);
+    background: var(--panel);
+    color: var(--text);
+    transition: all 0.15s;
+  }
+  .btn:hover { border-color: var(--accent); color: var(--accent); }
+  .btn.primary { background: var(--accent); color: #fff; border-color: var(--accent); }
+  .btn.primary:hover { opacity: 0.9; color: #fff; }
+  /* Settings bar */
+  .settings-bar {
+    background: var(--accent-light);
+    border-bottom: 1px solid var(--border);
+    padding: 8px 20px;
+    display: flex;
+    gap: 12px;
+    align-items: center;
+    flex-wrap: wrap;
+    font-size: 12px;
+  }
+  .settings-bar label { color: var(--muted); white-space: nowrap; }
+  .settings-bar input {
+    padding: 4px 8px;
+    border: 1px solid var(--border);
+    border-radius: 4px;
+    font-size: 12px;
+    background: #fff;
+    color: var(--text);
+  }
+  .settings-bar input:disabled { opacity: 0.5; }
+  /* Main layout */
+  main { flex: 1; display: flex; overflow: hidden; }
+  /* Chat panel */
+  .chat-panel { flex: 1; display: flex; flex-direction: column; min-width: 0; }
+  .chat-messages { flex: 1; overflow-y: auto; padding: 20px; }
+  .msg {
+    max-width: 75%;
+    margin-bottom: 12px;
+    display: flex;
+    flex-direction: column;
+    gap: 4px;
+  }
+  .msg.user { margin-left: auto; align-items: flex-end; }
+  .msg.agent { margin-right: auto; align-items: flex-start; }
+  .msg-label { font-size: 11px; color: var(--muted); }
+  .msg-bubble {
+    padding: 10px 14px;
+    border-radius: var(--radius);
+    font-size: 14px;
+    line-height: 1.5;
+    white-space: pre-wrap;
+    word-break: break-word;
+    box-shadow: var(--shadow);
+  }
+  .msg.agent .msg-bubble { background: #fff; border: 1px solid var(--border); }
+  .msg.user .msg-bubble { background: var(--accent); color: #fff; }
+  .msg-meta {
+    font-size: 11px;
+    color: var(--muted);
+    display: flex;
+    gap: 10px;
+    flex-wrap: wrap;
+  }
+  .badge {
+    padding: 2px 6px;
+    border-radius: 4px;
+    font-size: 10px;
+    font-weight: 500;
+  }
+  .badge.conf { background: #f3f4f6; }
+  .badge.warn { background: #fef3c7; color: var(--warn); }
+  .badge.danger { background: #fee2e2; color: var(--danger); }
+  .badge.ticket { background: var(--accent-light); color: var(--accent); }
+  .msg-sources {
+    margin-top: 4px;
+    font-size: 12px;
+    color: var(--muted);
+  }
+  .msg-sources .src {
+    display: inline-block;
+    background: #f3f4f6;
+    padding: 1px 5px;
+    border-radius: 3px;
+    margin-right: 4px;
+  }
+  /* Chat input */
+  .chat-input {
+    padding: 12px 20px;
+    border-top: 1px solid var(--border);
+    background: var(--panel);
+    display: flex;
+    gap: 8px;
+  }
+  .chat-input input {
+    flex: 1;
+    padding: 10px 14px;
+    border: 1px solid var(--border);
+    border-radius: var(--radius);
+    font-size: 14px;
+  }
+  .chat-input input:focus { outline: none; border-color: var(--accent); }
+  /* Right panel */
+  .side-panel {
+    width: 280px;
+    background: var(--panel);
+    border-left: 1px solid var(--border);
+    overflow-y: auto;
+    font-size: 13px;
+  }
+  .side-panel.collapsed { display: none; }
+  .side-section { padding: 12px 14px; border-bottom: 1px solid var(--border); }
+  .side-section h3 {
+    font-size: 12px;
+    font-weight: 600;
+    color: var(--muted);
+    text-transform: uppercase;
+    letter-spacing: 0.05em;
+    margin-bottom: 8px;
+  }
+  .ticket-item {
+    padding: 8px;
+    border-radius: 6px;
+    background: #f9fafb;
+    margin-bottom: 6px;
+    font-size: 12px;
+    line-height: 1.4;
+  }
+  .ticket-item .no { font-weight: 600; color: var(--accent); }
+  .ticket-item .status {
+    display: inline-block;
+    margin-left: 6px;
+    padding: 1px 5px;
+    border-radius: 3px;
+    font-size: 10px;
+    background: var(--accent-light);
+    color: var(--accent);
+  }
+  .ticket-item .status.resolved { background: #f0fdf4; color: var(--success); }
+  .empty-hint { color: var(--muted); font-size: 12px; }
+  .loading {
+    display: inline-block;
+    width: 8px;
+    height: 8px;
+    border: 2px solid var(--accent);
+    border-top-color: transparent;
+    border-radius: 50%;
+    animation: spin 0.6s linear infinite;
+    vertical-align: middle;
+  }
+  @keyframes spin { to { transform: rotate(360deg); } }
+  .typing-cursor {
+    display: inline-block;
+    width: 8px;
+    height: 14px;
+    background: var(--accent);
+    vertical-align: middle;
+    animation: blink 0.7s step-end infinite;
+  }
+  @keyframes blink { 50% { opacity: 0; } }
+  @media (max-width: 700px) { .side-panel { display: none; } }
+</style>
+</head>
+<body>
+
+<header>
+  <h1>倾客 · 客服 Agent</h1>
+  <span id="health-badge" class="header-status">连接中…</span>
+  <div class="spacer"></div>
+  <button class="btn" onclick="toggleSide()">侧栏</button>
+  <button class="btn primary" onclick="doHealthCheck()">重连</button>
+</header>
+
+<div class="settings-bar">
+  <label>Base URL</label>
+  <input id="cfg-base" value="http://127.0.0.1:8000" size="28" onchange="onBaseChange()">
+  <label>Tenant</label>
+  <input id="cfg-tenant" value="default" size="8" onchange="onBaseChange()">
+  <label>Token</label>
+  <input id="cfg-token" placeholder="留空 = 不鉴权" size="40">
+  <button class="btn" onclick="signToken()" title="用当前输入在浏览器里签 HMAC token（需装好 app.auth）">签 token</button>
+</div>
+
+<main>
+  <div class="chat-panel">
+    <div class="chat-messages" id="messages">
+      <div class="msg agent">
+        <span class="msg-label">倾客</span>
+        <div class="msg-bubble">你好！我是倾客客服。试着问我"退货政策是什么"或"怎么申请退款"。</div>
+      </div>
+    </div>
+    <div class="chat-input">
+      <input id="chat-input" placeholder="输入问题，Enter 发送" autocomplete="off">
+      <button class="btn primary" onclick="sendChat()">发送</button>
+    </div>
+  </div>
+
+  <div class="side-panel" id="side-panel">
+    <div class="side-section">
+      <h3>开放工单</h3>
+      <div id="tickets-list"><div class="empty-hint">加载中…</div></div>
+      <button class="btn" style="margin-top:8px;width:100%" onclick="loadTickets()">刷新</button>
+    </div>
+  </div>
+</main>
+
+<script>
+const $ = id => document.getElementById(id);
+
+function cfg() {
+  return {
+    base: $('cfg-base').value.replace(/\/$/, ''),
+    token: $('cfg-token').value.trim(),
+    tenant: $('cfg-tenant').value,
+    user_id: 'web-u1',
+    session_id: 'web-s1',
+  };
+}
+
+async function onBaseChange() { await doHealthCheck(); await loadTickets(); }
+
+async function doHealthCheck() {
+  const c = cfg();
+  const badge = $('health-badge');
+  try {
+    const r = await fetch(c.base + '/health');
+    if (!r.ok) throw new Error(r.status);
+    const d = await r.json();
+    badge.textContent = d.status === 'ok' ? '服务正常' : '服务降级';
+    badge.className = 'header-status ' + (d.status === 'ok' ? 'ok' : 'err');
+  } catch (e) {
+    badge.textContent = '连接失败: ' + e.message;
+    badge.className = 'header-status err';
+  }
+}
+
+function toggleSide() { $('side-panel').classList.toggle('collapsed'); }
+
+async function signToken() {
+  // 在浏览器端无法直接算 HMAC，提示用户用 CLI 签好贴进来
+  alert('请在终端运行：\npython -c "import os,sys; sys.path.insert(0,\\'.\\'); from dotenv import load_dotenv; load_dotenv(); from app.auth import create_auth_token; print(create_auth_token(os.getenv(\\'AUTH_SECRET\\',\\'\\'), \\'' + cfg().tenant + '\\'))"\n\n把输出粘贴到 Token 输入框。');
+}
+
+function appendMsg(type, text, meta = {}) {
+  const div = document.createElement('div');
+  div.className = 'msg ' + type;
+  const label = type === 'user' ? '你' : '倾客';
+  let html = `<span class="msg-label">${label}</span><div class="msg-bubble"></div>`;
+  div.innerHTML = html;
+  const bubble = div.querySelector('.msg-bubble');
+  if (type === 'agent' && meta.streaming) {
+    bubble.innerHTML = '';
+  }
+  bubble.textContent = text;
+  if (meta.sources && meta.sources.length) {
+    const srcDiv = document.createElement('div');
+    srcDiv.className = 'msg-sources';
+    srcDiv.textContent = '来源: ';
+    meta.sources.forEach((s, i) => {
+      const sp = document.createElement('span');
+      sp.className = 'src';
+      sp.textContent = s || `[来源${i+1}]`;
+      srcDiv.appendChild(sp);
+    });
+    div.appendChild(srcDiv);
+  }
+  if (meta.confidence !== undefined || meta.need_human || meta.ticket_no || meta.marked_reference) {
+    const m = document.createElement('div');
+    m.className = 'msg-meta';
+    if (meta.confidence !== undefined) m.innerHTML += `<span class="badge conf">置信度 ${(meta.confidence*100).toFixed(0)}%</span>`;
+    if (meta.need_human) m.innerHTML += `<span class="badge warn">需人工</span>`;
+    if (meta.marked_reference) m.innerHTML += `<span class="badge warn">仅供参考</span>`;
+    if (meta.ticket_no) m.innerHTML += `<span class="badge ticket">工单 ${meta.ticket_no}</span>`;
+    if (m.innerHTML) div.appendChild(m);
+  }
+  $('messages').appendChild(div);
+  $('messages').scrollTop = $('messages').scrollHeight;
+  return bubble;
+}
+
+async function sendChat() {
+  const c = cfg();
+  const q = $('chat-input').value.trim();
+  if (!q) return;
+  $('chat-input').value = '';
+  appendMsg('user', q);
+
+  const headers = { 'Content-Type': 'application/json' };
+  if (c.token) headers['Authorization'] = 'Bearer ' + c.token;
+  const body = JSON.stringify({ user_id: c.user_id, session_id: c.session_id, question: q, tenant_id: c.tenant });
+
+  // 先用 /chat 拿同步回包（快速，含 confidence / sources / ticket_no）
+  let bubble = appendMsg('agent', '', { streaming: false });
+  bubble.innerHTML = '<span class="loading"></span> 思考中…';
+  let resp;
+  try {
+    resp = await fetch(c.base + '/chat', { method: 'POST', headers, body });
+  } catch (e) {
+    bubble.textContent = '网络错误: ' + e.message;
+    return;
+  }
+  if (!resp.ok) {
+    const errText = await resp.text();
+    bubble.textContent = `请求失败 (${resp.status})\n${errText}`;
+    return;
+  }
+  const d = await resp.json();
+  bubble.textContent = d.answer || '（无内容）';
+  // 重新渲染 meta
+  const msgDiv = bubble.closest('.msg');
+  msgDiv.querySelectorAll('.msg-meta, .msg-sources').forEach(el => el.remove());
+  const tempDiv = document.createElement('div');
+  tempDiv.className = 'msg-meta';
+  if (d.confidence !== undefined) tempDiv.innerHTML += `<span class="badge conf">置信度 ${(d.confidence*100).toFixed(0)}%</span>`;
+  if (d.need_human) tempDiv.innerHTML += `<span class="badge warn">需人工</span>`;
+  if (d.marked_reference) tempDiv.innerHTML += `<span class="badge warn">仅供参考</span>`;
+  if (d.ticket_no) tempDiv.innerHTML += `<span class="badge ticket">工单 ${d.ticket_no}</span>`;
+  if (tempDiv.innerHTML) msgDiv.appendChild(tempDiv);
+  if (d.sources && d.sources.length) {
+    const srcDiv = document.createElement('div');
+    srcDiv.className = 'msg-sources';
+    srcDiv.textContent = '来源: ';
+    d.sources.forEach((s, i) => {
+      const sp = document.createElement('span');
+      sp.className = 'src';
+      sp.textContent = s || `[来源${i+1}]`;
+      srcDiv.appendChild(sp);
+    });
+    msgDiv.appendChild(srcDiv);
+  }
+  $('messages').scrollTop = $('messages').scrollHeight;
+  if (d.need_human || d.ticket_no) loadTickets();
+}
+
+$('chat-input').addEventListener('keydown', e => { if (e.key === 'Enter' && !e.shiftKey) { e.preventDefault(); sendChat(); } });
+
+async function loadTickets() {
+  const c = cfg();
+  const list = $('tickets-list');
+  if (!c.token) {
+    list.innerHTML = '<div class="empty-hint">请先填写 Token 才能查询工单</div>';
+    return;
+  }
+  try {
+    const r = await fetch(c.base + '/tickets', { headers: { Authorization: 'Bearer ' + c.token } });
+    if (!r.ok) { list.innerHTML = `<div class="empty-hint">查询失败 (${r.status})</div>`; return; }
+    const d = await r.json();
+    // 后端契约：/tickets 返回 {"tickets": ["T-xxx", ...]}（只含工单号）
+    const nos = Array.isArray(d.tickets) ? d.tickets : [];
+    if (!nos.length) { list.innerHTML = '<div class="empty-hint">暂无开放工单</div>'; return; }
+    list.innerHTML = '';
+    for (const no of nos) {
+      const div = document.createElement('div');
+      div.className = 'ticket-item';
+      div.innerHTML = `<span class="no">${no}</span><span class="status">open</span>`;
+      list.appendChild(div);
+    }
+  } catch (e) {
+    list.innerHTML = '<div class="empty-hint">网络错误</div>';
+  }
+}
+
+// 初始化
+doHealthCheck();
+</script>
+</body>
+</html>
