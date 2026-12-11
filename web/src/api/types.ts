@@ -67,7 +67,11 @@ export interface KbDoc {
   archived: boolean;
   content_version: number;
   keyword: string;
-  chars: number;
+  // /admin/knowledge/docs 返回 length；老 /kb/list 返回 chars
+  length?: number;
+  chars?: number;
+  doc_type?: string;
+  preview?: string;
 }
 
 export interface KbListResult {

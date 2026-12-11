@@ -234,7 +234,9 @@ export function KnowledgePage() {
                           className="accent-[var(--c-primary)]"
                         />
                         <span className="font-mono text-[10px] text-[var(--text-2)]">{d.doc_id}</span>
-                        <span className="ml-auto text-[10px] text-[var(--text-2)]">{d.chars} 字 · v{d.content_version}</span>
+                        <span className="ml-auto text-[10px] text-[var(--text-2)]">
+                          {d.archived ? "已下架 · " : ""}{(d.length ?? d.chars ?? 0)} 字 · v{d.content_version}
+                        </span>
                       </label>
                     </li>
                   ))}

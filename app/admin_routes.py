@@ -14,7 +14,7 @@ from __future__ import annotations
 import os
 import time
 
-from fastapi import APIRouter, HTTPException, Request
+from fastapi import APIRouter, File, HTTPException, Request, UploadFile
 from pydantic import BaseModel
 
 from app.auth import require_tenant
@@ -75,6 +75,7 @@ async def list_docs(request: Request, q: str = "", limit: int = 50, offset: int 
             "doc_type": meta.get("doc_type", "policy"),
             "keyword": keyword,
             "archived": archived,
+            "content_version": info.get("content_version", 0),
             "preview": text[:120],
             "length": len(text),
         })
@@ -199,6 +200,144 @@ async def stats(request: Request):
         "archived": archived,
         "active": len(docs) - archived,
         "by_type": by_type,
+    }
+
+
+# ── 多格式文件上传（控制面板"上传并入库"）──────────────────────────────
+
+
+class UploadResult(BaseModel):
+    accepted: list[dict]
+    rejected: list[dict]
+    store_target: str
+
+
+@router.post("/upload", response_model=UploadResult)
+async def upload_files(
+    files: list[UploadFile] = File(...),
+    store_target: str = "local",
+    keyword: str = "",
+    request: Request = None,
+):
+    """上传多格式文件 → 解析 → 切块入库 → 原文落存储目标。
+
+    支持 .txt .md .csv .tsv .json .html .xlsx .pdf；单文件失败只记入 rejected，
+    不影响其它文件。原文按内容指纹命名（kb_{digest}），重复上传幂等。
+    """
+    tenant_id = await require_tenant(request, None)
+    _require_admin_ops()
+    from knowledge.parsers import extract_text
+    from knowledge.ingestion import ingest_document
+    from knowledge.cloud_store import KnowledgeFileStore
+    import hashlib
+
+    store = _store(request)
+    embed = getattr(request.app.state, "embed", None)
+    # 未配置 embedding 时仍允许入库：FakeVectorStore 会存文本，关键词/直觉层照常可用；
+    # 真正需要向量的后端（Qdrant）会在 ingest 里抛错，下面统一转成明确的 503。
+    embed_fn = embed.embed if embed is not None else None
+
+    target = (store_target or getattr(request.app.state, "kb_store_target", "local") or "local").strip().lower()
+    if target not in ("local", "s3"):
+        target = "local"
+    fs = KnowledgeFileStore(target=target)
+    cache = getattr(request.app.state, "answer_cache", None)
+    meta_extra = {"keyword": keyword.strip(), "source": "upload"}
+
+    accepted, rejected = [], []
+    for uf in files:
+        name = uf.filename or "unnamed"
+        data = await uf.read()
+        text, err = extract_text(data, name)
+        if text is None:
+            rejected.append({"file": name, "reason": err})
+            continue
+        digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+        try:
+            chunks = await ingest_document(
+                store, tenant_id, text, doc_type="kb",
+                embedding_model=embed_fn, answer_cache=cache,
+                metadata_extra=meta_extra,
+            )
+            put = fs.put(tenant_id, f"kb_{digest}", data)
+            accepted.append({
+                "file": name, "doc_id": f"kb_{digest}", "chunks": len(chunks),
+                "chars": len(text), "store_target": put.target,
+            })
+        except ValueError as e:
+            if "embedding" in str(e).lower():
+                raise HTTPException(
+                    status_code=503,
+                    detail="当前向量库需要 embedding：请配置 EMBEDDING_API_KEY / EMBEDDING_BASE_URL",
+                )
+            rejected.append({"file": name, "reason": f"ValueError: {e}"})
+        except Exception as e:  # noqa: BLE001
+            rejected.append({"file": name, "reason": f"{e.__class__.__name__}: {e}"})
+    return UploadResult(accepted=accepted, rejected=rejected, store_target=fs.target)
+
+
+@router.get("/files")
+async def list_files(request: Request):
+    """列出原文存储目标里的文件（与向量库 doc_id 分开看）。"""
+    tenant_id = await require_tenant(request, None)
+    from knowledge.cloud_store import KnowledgeFileStore
+    target = getattr(request.app.state, "kb_store_target", "local") or "local"
+    fs = KnowledgeFileStore(target=target)
+    return {"store_target": fs.target, "files": fs.list_files(tenant_id)}
+
+
+# ── 混合检索（语义 ∥ 直觉小模型 ∥ 提示词优化）──────────────────────────
+
+
+class SearchRequest(BaseModel):
+    question: str
+    use_llm_opt: bool = True
+    top_k: int = 4
+    tenant_id: str | None = None
+
+
+@router.post("/search")
+async def search(req: SearchRequest, request: Request):
+    """三层混合检索：返回命中片段及其所属层，供控制面板验证"选到合适数据"。"""
+    tenant_id = await require_tenant(request, req.tenant_id)
+    if not req.question.strip():
+        raise HTTPException(status_code=400, detail="question is empty")
+
+    from knowledge.retrieval import HybridRetriever
+    from knowledge.retriever import Retriever
+
+    store = _store(request)
+    base = getattr(request.app.state, "retriever", None)
+    if tenant_id != "default" and base is not None:
+        # 非默认租户：过滤出该租户的关键词索引，复制一份 Retriever（与 /chat 同策略）
+        rule_index = {k: v for k, v in base.rule_index.items() if k.startswith(f"{tenant_id}:")}
+        base = Retriever(store, base.embed, rule_index=rule_index, top_k=base.top_k)
+    if base is None:
+        raise HTTPException(status_code=503, detail="retriever not configured")
+
+    llm_client = getattr(request.app.state, "llm", None)
+    llm_ready = llm_client is not None and getattr(llm_client, "is_configured", True)
+
+    async def _llm_call(prompt: str) -> str:
+        return await llm_client.ainvoke(prompt)
+
+    hr = HybridRetriever(
+        retriever=base, vector_store=store, corpus_loader=store.list_all,
+        llm=_llm_call if llm_ready else None, top_k=base.top_k,
+    )
+    hr.enable_llm_opt = req.use_llm_opt
+    hr.top_k = max(1, min(req.top_k, 10))
+    result = await hr.retrieve(req.question, tenant_id)
+    return {
+        "hits": [
+            {"doc_id": h.doc_id, "text": h.text, "score": h.score,
+             "via": h.via, "content_version": h.content_version}
+            for h in result.hits
+        ],
+        "confidence": result.confidence,
+        "tiers_used": result.tiers_used,
+        "llm_opt_applied": result.llm_opt_applied,
+        "optimized_query": result.optimized_query,
     }
 
 

@@ -8,7 +8,7 @@ import { TOKEN_STORAGE_KEY } from "../../api/adapters";
 import { readDevSecret } from "../../api/hmac";
 import { channelPrefix } from "../../api/adapters";
 import type {
-  KbListResult, KbSearchResult, KbStoreTarget, KbUploadResult,
+  KbDoc, KbListResult, KbSearchResult, KbStoreTarget, KbUploadResult,
 } from "../../api/types";
 
 function liveToken(): string {
@@ -54,63 +54,51 @@ client.setTokenRefresher(async () => {
   }
 });
 
-// ── 知识库控制面板（/kb/*）─────────────────────────────────────
-// /kb/upload 走 multipart，不走 client.request（JSON 通道）；鉴权用同一 HMAC token。
+// ── 知识库控制面板（/admin/knowledge/*）─────────────────────────
+// upload 走 multipart，不走 client.request（JSON 通道）；鉴权用同一 HMAC token。
+// 除 upload 外的端点都走统一 client.request（自动带鉴权与错误映射）。
 
-function kbToken(): string {
-  try {
-    const t = localStorage.getItem(TOKEN_STORAGE_KEY);
-    if (t) return t;
-  } catch { /* 忽略 */ }
-  return "dev-hmac-secret:dev-key-id";
-}
+const ADMIN_KB = "/admin/knowledge";
 
 export const kbClient = {
   async upload(files: File[], target: KbStoreTarget): Promise<KbUploadResult> {
     const fd = new FormData();
     for (const f of files) fd.append("files", f);
     const base = channelPrefix(useSettings.getState().channel);
-    const token = kbToken();
-    const res = await fetch(`${base}/kb/upload?store_target=${target}`, {
+    const token = (() => {
+      try {
+        return localStorage.getItem(TOKEN_STORAGE_KEY) || "dev-hmac-secret:dev-key-id";
+      } catch { return "dev-hmac-secret:dev-key-id"; }
+    })();
+    const res = await fetch(`${base}${ADMIN_KB}/upload?store_target=${target}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
       body: fd,
     });
     if (res.status === 401) { toast("鉴权失效，请重新登录", "error"); throw new Error("unauthorized"); }
+    if (res.status === 403) { throw new Error("写操作已关闭（需 ALLOW_LOCAL_ADMIN_OPS=true）"); }
     if (!res.ok) throw new Error(`upload failed (${res.status})`);
     return (await res.json()) as KbUploadResult;
   },
 
   async list(): Promise<KbListResult> {
-    const base = channelPrefix(useSettings.getState().channel);
-    const token = kbToken();
-    const res = await fetch(`${base}/kb/list`, { headers: { Authorization: `Bearer ${token}` } });
-    if (!res.ok) throw new Error(`list failed (${res.status})`);
-    return (await res.json()) as KbListResult;
+    // /admin/knowledge/docs 分页返回 {total, docs:[{doc_id, archived, length, keyword,...}]}
+    const [r, files] = await Promise.all([
+      client.request<{ total: number; docs: KbDoc[] }>("GET", `${ADMIN_KB}/docs?limit=200`),
+      client.request<{ store_target: string }>("GET", `${ADMIN_KB}/files`).catch(() => ({ store_target: "local" })),
+    ]);
+    return { docs: r.docs, store_target: files.store_target };
   },
 
   async remove(docIds: string[]): Promise<{ ok: boolean; archived: number; files_removed: number }> {
-    const base = channelPrefix(useSettings.getState().channel);
-    const token = kbToken();
-    const res = await fetch(`${base}/kb/delete`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ doc_ids: docIds }),
-    });
-    if (!res.ok) throw new Error(`delete failed (${res.status})`);
-    return (await res.json()) as { ok: boolean; archived: number; files_removed: number };
+    await client.request<{ ok: boolean }>("POST", `${ADMIN_KB}/archive`, { doc_ids: docIds, reason: "manual" });
+    return { ok: true, archived: docIds.length, files_removed: 0 };
   },
 
   async search(question: string, useLlmOpt: boolean, topK = 4): Promise<KbSearchResult> {
-    const base = channelPrefix(useSettings.getState().channel);
-    const token = kbToken();
-    const res = await fetch(`${base}/kb/search`, {
-      method: "POST",
-      headers: { "Content-Type": "application/json", Authorization: `Bearer ${token}` },
-      body: JSON.stringify({ question, use_llm_opt: useLlmOpt, top_k: topK }),
+    return client.request<KbSearchResult>("POST", `${ADMIN_KB}/search`, {
+      question, use_llm_opt: useLlmOpt, top_k: topK,
     });
-    if (!res.ok) throw new Error(`search failed (${res.status})`);
-    return (await res.json()) as KbSearchResult;
   },
 };
 

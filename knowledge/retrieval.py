@@ -133,9 +133,12 @@ class HybridRetriever:
     async def retrieve(self, question: str, tenant_id: str = "default") -> RetrievalResult:
         # 1) 语料（intuition 层需要全量小语料；文档量大时由 corpus_loader 做截断）
         docs = await self._corpus_loader(tenant_id)
+        # 语料必须排除已归档文档：向量层由 Qdrant payload 过滤，
+        # 直觉层直接读全量 list_all，这里不滤就会把下架文档捞回来。
         corpus = [{"doc_id": did, "text": info.get("text", ""),
                    "content_version": info.get("content_version", 0)}
-                  for did, info in docs.items()]
+                  for did, info in docs.items()
+                  if not info.get("archived")]
 
         # 2) llm_opt：提示词优化（改写检索词），失败降级用原问题
         optimized = None

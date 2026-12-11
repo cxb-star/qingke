@@ -93,6 +93,7 @@ export function createApiClient(opts: ApiClientOptions = {}) {
   }
 
   return {
+    request,
     chat: (req: ChatRequest) => request<ChatResponse>("POST", "/chat", req),
     listTickets: () => request<{ tickets: Ticket[] }>("GET", "/tickets").then((r) => r.tickets),
     transitionTicket: (ticket_no: string, req: TransitionRequest) =>
