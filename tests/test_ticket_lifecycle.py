@@ -103,3 +103,13 @@ async def test_list_open_returns_short_ids_with_full_redis_keys():
 
     await store.transition("t1", a, "dispatched")
     assert await store.list_open("t1") == [b]
+
+
+@pytest.mark.asyncio
+async def test_list_ids_excludes_history_subkeys():
+    store = TicketStore(FullKeyRedis())
+    a = await store.create("t1", "u1", "退款")
+    b = await store.create("t1", "u2", "发票")
+    await store.transition("t1", a, "dispatched")
+    assert set(await store.list_ids("t1")) == {a, b}
+    assert await store.list_ids("t2") == []

@@ -355,13 +355,9 @@ async def admin_tickets(request: Request, status: str = "open", limit: int = 100
     if status == "open":
         ids = await store.list_open(tenant_id)
     else:
-        # 非 open：扫描该租户全部工单 key，按状态过滤（数据量大时应改为索引，
-        # 当前实现与 list_open 的 key 扫描策略保持一致）
-        ids = []
-        if hasattr(store.r, "scan_iter"):
-            async for item in store.r.scan_iter(match=f"tenant:{tenant_id}:ticket:T-*"):
-                no = item.decode() if isinstance(item, bytes) else item
-                ids.append(no.rsplit(":", 1)[-1])
+        # 非 open：扫描该租户全部工单 hash 主键（list_ids 已过滤 :history 子键），
+        # 再按状态过滤。数据量大时应改为索引
+        ids = await store.list_ids(tenant_id)
 
     rows = []
     for no in ids[:max(0, min(limit, 500))]:

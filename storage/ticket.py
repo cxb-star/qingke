@@ -111,6 +111,17 @@ class TicketStore:
             data = await data
         return {_decode(k): _decode(v) for k, v in data.items()} if data else None
 
+    async def list_ids(self, tenant_id: str) -> list[str]:
+        """该租户全部工单号（不区分状态）。SCAN 会同时命中 ``:history`` 子键，需过滤。"""
+        ids: list[str] = []
+        prefix = self._key(tenant_id, "")
+        if hasattr(self.r, "scan_iter"):
+            async for item in self.r.scan_iter(match=prefix + "*"):
+                no = _short_id(_decode(item), prefix)
+                if no and ":" not in no and no not in ids:
+                    ids.append(no)
+        return ids
+
     async def transition(self, tenant_id: str, no: str, status: str) -> str:
         if status not in ("dispatched", "resolved", "closed"):
             raise ValueError(f"invalid ticket status: {status}")
