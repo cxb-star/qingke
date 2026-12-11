@@ -52,11 +52,6 @@ uvicorn.err
 
 # Verification / scratch scripts (keep .py but exclude raw outputs)
 _verification/__pycache__/
-# QA 临时调试脚本（常含本地 token / 一次性探针），不入库
-web/qa/_debug_*.py
-web/qa/_probe_*.py
-# QA 运行截图（可能含真实工单号/用户原话），不入库
-web/qa/screenshots/
 
 # Archify
 .archify/
@@ -69,6 +64,8 @@ pytest_final.txt
 pytest_report.txt
 _backup/
 
-# 一次性探针脚本（常含硬编码 token / 对话内容）
+# 一次性探针 / 联调脚本（常含硬编码 token、本地 secret、对话内容）
 web/qa/_debug_*
 web/qa/_probe_*
+_run_e2e.py
+_patch.py
