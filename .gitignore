@@ -37,6 +37,7 @@ knowledge/store_targets/local/
 Thumbs.db
 
 # Node / Frontend
+node_modules/
 web/node_modules/
 web/dist/
 web/.vite/
