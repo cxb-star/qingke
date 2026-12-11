@@ -399,7 +399,23 @@ async def get_ticket(ticket_no: str, request: Request):
         from fastapi import HTTPException
         raise HTTPException(status_code=404, detail="ticket not found")
     history = await store.history(trusted, ticket_no) if hasattr(store, "history") else []
+    history = history or _synthesize_history(data)
     return {**_ticket_public(data), "history": history}
+
+
+def _synthesize_history(data: dict) -> list[dict]:
+    """老工单（历史功能上线前创建）没有流转记录时，用时间戳拼出最小时间线。"""
+    def _ts(key: str) -> int:
+        try:
+            return int(data.get(key) or 0)
+        except (TypeError, ValueError):
+            return 0
+
+    status = data.get("status") or "open"
+    out = [{"status": "open", "at": _ts("created_at")}]
+    if status != "open":
+        out.append({"status": status, "at": _ts("updated_at") or _ts("created_at")})
+    return out
 
 
 def _ticket_public(data: dict) -> dict:
