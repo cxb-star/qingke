@@ -15,8 +15,7 @@ export interface TicketStepperProps {
 
 const LABELS: Record<TicketStatus, string> = {
   open: "待处理",
-  assigned: "已派单",
-  in_progress: "处理中",
+  dispatched: "已派单",
   resolved: "已解决",
   closed: "已关闭",
 };

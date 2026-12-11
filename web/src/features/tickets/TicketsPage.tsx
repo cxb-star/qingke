@@ -2,12 +2,12 @@
 // + 共享元素转场落点（sessionStorage pendingTicket → 打开详情 + 高亮闪烁一次）+ 乐观流转。
 // 顶栏 / 健康胶囊 / Tab 由 GlobalShell 提供；本页只管内容。
 import { AnimatePresence, motion } from "framer-motion";
-import { useEffect, useRef, useState } from "react";
+import { useCallback, useEffect, useRef, useState } from "react";
 import { useChatStore } from "../chat/chatStore";
 import { mockListTickets } from "../../api/mock";
 import { client } from "../chat/client";
 import { useSettings } from "../settings/settingsStore";
-import type { Ticket, TicketStatus } from "../../api/types";
+import type { TicketHistoryEntry, Ticket, TicketStatus } from "../../api/types";
 import { GlobalShell } from "../../components/GlobalShell";
 import { Skeleton } from "../../components/ui/Skeleton";
 import { EmptyState } from "../../components/ui/EmptyState";
@@ -19,8 +19,9 @@ import { useTicketTransition } from "./useTicketTransition";
 const SEG = [
   { value: "all", label: "全部" },
   { value: "open", label: "待处理" },
-  { value: "in_progress", label: "处理中" },
+  { value: "dispatched", label: "已派单" },
   { value: "resolved", label: "已解决" },
+  { value: "closed", label: "已关闭" },
 ];
 const PENDING_KEY = "qingke.pending_ticket";
 
@@ -32,16 +33,26 @@ export function TicketsPage() {
   const [filter, setFilter] = useState("all");
   const [detailOpen, setDetailOpen] = useState(false);
   const [detailTicket, setDetailTicket] = useState<Ticket | null>(null);
+  const [detailHistory, setDetailHistory] = useState<TicketHistoryEntry[] | null>(null);
   const [highlightNo, setHighlightNo] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
 
-  const { transition, pending, shaking } = useTicketTransition({ tickets, setTickets });
-
   const backendMode = useSettings((s) => s.backendMode);
+
+  const refreshDetail = useCallback((no: string) => {
+    if (backendMode !== "live") return;
+    void client.getTicket(no).then((full) => {
+      setDetailTicket((cur) => (cur && cur.ticket_no === no ? { ...cur, ...full } : cur));
+      setDetailHistory(full.history ?? []);
+    }).catch(() => { /* 忽略 */ });
+  }, [backendMode]);
+
+  const { transition, pending, shaking } = useTicketTransition({ tickets, setTickets, onDone: refreshDetail });
+
   const load = async () => {
     setLoading(true);
     const t = backendMode === "live"
-      ? await client.listTickets().catch(() => [] as Ticket[])
+      ? await client.listTickets("all").catch(() => [] as Ticket[])
       : await mockListTickets();
     setTickets(t);
     setLoading(false);
@@ -66,8 +77,11 @@ export function TicketsPage() {
     const t = tickets.find((x) => x.ticket_no === no);
     if (!t) return;
     setDetailTicket(t);
+    setDetailHistory(t.history ?? null);
     if (opts?.highlight) setHighlightNo(no);
     setDetailOpen(true);
+    // live 下拉取真实时间线；失败不阻塞详情展示
+    refreshDetail(no);
   };
 
   const memPendingHandled = useRef(false);
@@ -162,6 +176,7 @@ export function TicketsPage() {
         <TicketDetailSheet
           open={detailOpen}
           ticket={detailTicket}
+          history={detailHistory}
           onClose={() => { setDetailOpen(false); setHighlightNo(null); }}
           onTransition={doTransition}
           pending={detailTicket ? pending === detailTicket.ticket_no : false}

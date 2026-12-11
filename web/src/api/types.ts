@@ -35,17 +35,28 @@ export interface TransitionRequest {
   tenant_id?: string;
 }
 
-// ---- 以下为工单列表字段的 ASSUMPTION（后端契约未给出，见 adapters.ts）----
-export type TicketStatus = "open" | "assigned" | "in_progress" | "resolved" | "closed";
+// ---- 工单（后端权威状态机：open → dispatched → resolved → closed，见 docs/SPEC.md §4.2）----
+export type TicketStatus = "open" | "dispatched" | "resolved" | "closed";
 
 export interface Ticket {
   ticket_no: string;
   status: TicketStatus;
   priority: "low" | "normal" | "high";
   created_at: string;
+  updated_at?: string;
   session_id?: string;
   question?: string;
   owner?: string;
+  team?: string;
+  user_id?: string;
+  /** 状态流转时间线（旧→新），来自 /admin/knowledge/tickets/{no} */
+  history?: TicketHistoryEntry[];
+}
+
+export interface TicketHistoryEntry {
+  status: TicketStatus | string;
+  /** Unix 秒 */
+  at: number;
 }
 
 export type Channel = "direct" | "mcp";

@@ -5,12 +5,12 @@ import type { Channel, HealthStatus, SseChunkEvent, Ticket, TicketStatus } from 
  * ASSUMPTION: 后端 GET /tickets 只返回 list（契约未给出工单全字段）。
  * 前端按此形状做列表与详情，真实后端若字段不同，只改这里。
  */
-export const TICKET_STATUSES: TicketStatus[] = ["open", "assigned", "in_progress", "resolved", "closed"];
+/** 后端权威状态机（storage/ticket.py ↔ docs/SPEC.md §4.2），不得自行扩展。 */
+export const TICKET_STATUSES: TicketStatus[] = ["open", "dispatched", "resolved", "closed"];
 
 export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
   open: "待处理",
-  assigned: "已派单",
-  in_progress: "处理中",
+  dispatched: "已派单",
   resolved: "已解决",
   closed: "已关闭",
 };

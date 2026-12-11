@@ -16,6 +16,7 @@ from security import InputGuard, OutputGuard
 from content_versions import content_version
 from observability.metrics import CACHE_HITS, CACHE_MISSES, ERROR_COUNT, HUMAN_HANDOFF, LATENCY, REQUEST_COUNT
 from observability.tracer import Trace
+from storage import TicketStore
 
 router = APIRouter()
 
@@ -372,11 +373,62 @@ async def transition_ticket(ticket_no: str, req: TicketTransitionRequest, reques
 
 
 @router.get("/tickets")
-async def list_tickets(request: Request):
+async def list_tickets(request: Request, status: str = "open"):
     # 列表接口只读 body 不可信参数 → 直接从请求头取可信 tenant
     trusted = await require_tenant(request, None)
-    store = request.app.state.ticket_store
-    return {"tickets": await store.list_open(trusted)}
+    store: TicketStore = request.app.state.ticket_store
+    ids = await store.list_open(trusted) if status == "open" else await _ticket_ids(store, trusted)
+
+    rows = []
+    for no in ids:
+        data = await store.get(trusted, no)
+        if not data:
+            continue
+        if status != "all" and status != "open" and data.get("status") != status:
+            continue
+        rows.append(_ticket_public(data))
+    return {"tickets": rows}
+
+
+@router.get("/tickets/{ticket_no}")
+async def get_ticket(ticket_no: str, request: Request):
+    trusted = await require_tenant(request, None)
+    store: TicketStore = request.app.state.ticket_store
+    data = await store.get(trusted, ticket_no)
+    if not data:
+        from fastapi import HTTPException
+        raise HTTPException(status_code=404, detail="ticket not found")
+    history = await store.history(trusted, ticket_no) if hasattr(store, "history") else []
+    return {**_ticket_public(data), "history": history}
+
+
+async def _ticket_ids(store: "TicketStore", tenant_id: str) -> list[str]:
+    """该租户全部工单号（新→旧）；无 scan_iter 时退回 open 队列。"""
+    ids: list[str] = []
+    if hasattr(store.r, "scan_iter"):
+        async for item in store.r.scan_iter(match=f"tenant:{tenant_id}:ticket:*"):
+            key = item.decode() if isinstance(item, bytes) else item
+            if key.endswith(":history"):
+                continue
+            prefix = f"tenant:{tenant_id}:ticket:"
+            no = key[len(prefix):] if key.startswith(prefix) else key
+            if ":" in no:
+                continue
+            if no and no not in ids:
+                ids.append(no)
+    return ids or await store.list_open(tenant_id)
+
+
+def _ticket_public(data: dict) -> dict:
+    """工单对外字段白名单：不暴露内部 context 等存储细节。"""
+    out = {
+        k: data.get(k, "")
+        for k in ("user_id", "question", "team", "priority", "status",
+                  "created_at", "updated_at", "session_id")
+        if data.get(k) is not None
+    }
+    out["ticket_no"] = data.get("no", "")
+    return out
 
 
 # 延迟导入，避免循环
@@ -411,5 +463,3 @@ class RefreshTokenRequest(BaseModel):
     """dev refresh 入参：secret 必须与 auth_secret 一致；tenant 默认 dev。"""
     secret: str
     tenant_id: Optional[str] = "dev"
-
-from storage import TicketStore

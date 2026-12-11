@@ -1,7 +1,9 @@
-// 职责：工单状态流转 hook。乐观更新（UI 立即变 + 行内微型 loading）→ POST → 失败回滚 + 抖动 + Toast（含"重试"）。
-// 依赖 mockTransitionTicket（无后端）；真实路径走 client.transitionTicket。
+// 职责：工单状态流转 hook。乐观更新（UI 立即变 + 行内微型 loading）→ POST → 失败回滚 + 抖动 + Toast。
+// live 走 client.transitionTicket；mock 走 mockTransitionTicket。
 import { useCallback, useState } from "react";
 import { mockTransitionTicket } from "../../api/mock";
+import { client } from "../chat/client";
+import { useSettings } from "../settings/settingsStore";
 import type { Ticket, TicketStatus } from "../../api/types";
 import { TICKET_STATUSES } from "../../api/adapters";
 import { toast } from "../../components/ui/Toast";
@@ -9,9 +11,11 @@ import { toast } from "../../components/ui/Toast";
 interface UseTicketTransitionOpts {
   tickets: Ticket[];
   setTickets: (updater: (prev: Ticket[]) => Ticket[]) => void;
+  /** 流转成功后回调（如刷新详情时间线） */
+  onDone?: (no: string) => void;
 }
 
-export function useTicketTransition({ tickets, setTickets }: UseTicketTransitionOpts) {
+export function useTicketTransition({ tickets, setTickets, onDone }: UseTicketTransitionOpts) {
   const [pending, setPending] = useState<string | null>(null);
   const [shaking, setShaking] = useState<string | null>(null);
 
@@ -29,8 +33,13 @@ export function useTicketTransition({ tickets, setTickets }: UseTicketTransition
       setTickets((prev) => prev.map((t) => (t.ticket_no === no ? { ...t, status: target } : t)));
       setPending(no);
       try {
-        await mockTransitionTicket(no, target);
+        if (useSettings.getState().backendMode === "live") {
+          await client.transitionTicket(no, { status: target });
+        } else {
+          await mockTransitionTicket(no, target);
+        }
         setPending(null);
+        onDone?.(no);
         if (target === "closed") toast(`工单 ${no} 已关闭`, "success");
       } catch (e) {
         // 回滚 + 抖动 + Toast
@@ -41,7 +50,7 @@ export function useTicketTransition({ tickets, setTickets }: UseTicketTransition
         toast(`流转失败，已回滚`, "error");
       }
     },
-    [tickets, setTickets],
+    [tickets, setTickets, onDone],
   );
 
   return { nextStatus, transition, pending, shaking };

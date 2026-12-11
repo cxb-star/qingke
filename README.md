@@ -323,6 +323,25 @@ npm test         # vitest
 
 后端启动时会探测 `WEB_DIST_DIR`（缺省 `web/dist`），存在则以 `StaticFiles` 挂载在 `/`。静态托管**必须最后注册**（在 `/health` 等 API 路由之后），这样 `StaticFiles` 只兜底未匹配的 GET，绝不拦截接口。没构建前端时只是「API 照常、静态 404」，不影响服务。
 
+### 知识库控制面板（`#kb`）
+
+顶栏「知识库」Tab 是纯知识库运营界面：多格式文件上传（本地/云端目标可选）、文档列表与下架、
+三层混合检索（语义向量 ∥ 直觉小模型 ∥ 大模型提示词优化）。后端路由统一在 `/admin/knowledge/*`。
+
+```bash
+# 本地跑控制面板需要：鉴权密钥 + 写操作闸门 + 已有前端产物
+ALLOW_LOCAL_ADMIN_OPS=true KB_STORE_TARGET=local \
+  uvicorn app.main:app --port 8000     # 打开 http://127.0.0.1:8000/#kb
+```
+
+注意两点：
+
+- 写操作（上传/下架）受 `ALLOW_LOCAL_ADMIN_OPS` 保护，与 `scripts/*` 一致，生产可关。
+- 没配 `EMBEDDING_*` 时仍可入库与检索：走关键词/直觉层，向量层自动跳过；
+  配了 Qdrant 且没 embedding 才会明确报 `503`。
+
+细节见 [`docs/KNOWLEDGE_PANEL.md`](docs/KNOWLEDGE_PANEL.md)。
+
 ---
 
 ## 运维脚本

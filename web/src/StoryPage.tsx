@@ -60,8 +60,7 @@ export function StoryPage() {
   // Segmented
   const segOptions: SegmentedOption[] = [
     { value: "open", label: "全部" },
-    { value: "assigned", label: "已派单" },
-    { value: "in_progress", label: "处理中", disabled: false },
+    { value: "dispatched", label: "已派单" },
     { value: "resolved", label: "已解决" },
     { value: "closed", label: "已关闭" },
   ];

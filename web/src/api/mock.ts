@@ -16,7 +16,7 @@ const delay = (ms: number) => new Promise((r) => setTimeout(r, ms));
 // ---- 剧本数据 ----
 const TICKETS: Ticket[] = [
   { ticket_no: "TK-2026-0001", status: "open", priority: "high", created_at: new Date().toISOString(), session_id: "s-1", question: "退款进度查询" },
-  { ticket_no: "TK-2026-0002", status: "in_progress", priority: "normal", created_at: new Date().toISOString(), session_id: "s-2", question: "发票抬头修改" },
+  { ticket_no: "TK-2026-0002", status: "dispatched", priority: "normal", created_at: new Date().toISOString(), session_id: "s-2", question: "发票抬头修改" },
   { ticket_no: "TK-2026-0003", status: "resolved", priority: "low", created_at: new Date().toISOString(), session_id: "s-3", question: "密码重置" },
   { ticket_no: "TK-2026-0004", status: "open", priority: "high", created_at: new Date().toISOString(), session_id: "s-4", question: "退款异常，转人工跟进" },
 ];

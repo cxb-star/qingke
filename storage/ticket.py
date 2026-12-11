@@ -64,36 +64,46 @@ class TicketStore:
         return out
 
     async def list_open(self, tenant_id: str) -> list[str]:
-        open_tickets = []
-        if hasattr(self.r, "scan_iter"):
-            async for item in self.r.scan_iter(match=self._key(tenant_id, "*")):
-                if isinstance(item, bytes):
-                    item = item.decode()
-                open_tickets.append(item)
-        await self._repair_open_queue(tenant_id, open_tickets)
-        res = self.r.lrange(self._list_key(tenant_id), 0, -1)
-        if hasattr(res, "__await__"):
-            res = await res
-        return [_decode(item) for item in res]
+        """该租户的 open 工单号（按入队顺序，新→旧）。
 
-    async def _repair_open_queue(self, tenant_id: str, ticket_ids: list[str]) -> None:
-        queued = set(ticket_ids)
-        for no in ticket_ids:
-            data = self.r.hgetall(self._key(tenant_id, no))
-            if hasattr(data, "__await__"):
-                data = await data
-            if data and _decode(data.get("status", "")) != "open":
-                queued.discard(no)
+        注意：SCAN 的 ``tenant:{tid}:ticket:*`` 会同时命中 ``...:T-X`` 与其
+        ``...:T-X:history`` 子键，必须区分 hash 主键与历史子键，并且对外只回
+        短工单号（``T-X``），绝不能把完整 Redis key 漏给调用方。
+        """
+        prefix = self._key(tenant_id, "")
+        open_ids: list[str] = []
+        if hasattr(self.r, "scan_iter"):
+            async for item in self.r.scan_iter(match=prefix + "*"):
+                no = _short_id(_decode(item), prefix)
+                if not no or ":" in no:
+                    continue
+                data = self.r.hgetall(self._key(tenant_id, no))
+                if hasattr(data, "__await__"):
+                    data = await data
+                if data and _decode(data.get("status", "")) == "open":
+                    open_ids.append(no)
+
+        known = set(open_ids)
         res = self.r.lrange(self._list_key(tenant_id), 0, -1)
         if hasattr(res, "__await__"):
             res = await res
-        current = {_decode(item) for item in res or []}
-        missing = queued - current
-        if missing:
-            for no in sorted(missing):
-                lres = self.r.lpush(self._list_key(tenant_id), no)
-                if hasattr(lres, "__await__"):
-                    await lres
+        queued = [_decode(item) for item in res or []]
+
+        # 队列里保留仍为 open 的项（维持入队顺序），清掉已流转的陈旧项
+        ordered = [no for no in queued if no in known]
+        seen = set(ordered)
+        for no in queued:
+            if no not in known:
+                lr = self.r.lrem(self._list_key(tenant_id), 0, no)
+                if hasattr(lr, "__await__"):
+                    await lr
+        # 补回扫描到但队列缺失的 open 工单（自愈；lpush 保持与新建一致的新→旧）
+        for no in sorted(known - seen):
+            lres = self.r.lpush(self._list_key(tenant_id), no)
+            if hasattr(lres, "__await__"):
+                await lres
+            ordered.insert(0, no)
+        return ordered
 
     async def get(self, tenant_id: str, no: str) -> dict | None:
         data = self.r.hgetall(self._key(tenant_id, no))
@@ -126,3 +136,15 @@ class TicketStore:
 
 def _decode(value):
     return value.decode() if isinstance(value, bytes) else value
+
+
+def _short_id(key: str, prefix: str) -> str:
+    """从 SCAN 结果里取短工单号；兼容完整 key 与本项目测试 FakeRedis 的短名。
+
+    完整 key：``tenant:{tid}:ticket:T-X`` / ``...:T-X:history``；
+    短名：``T-X:history`` / ``T-X``。``:history`` 子键一律不是工单主键。
+    """
+    tail = key[len(prefix):] if key.startswith(prefix) else key
+    if tail.endswith(":history"):
+        return ""
+    return tail

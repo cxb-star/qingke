@@ -117,6 +117,46 @@ def test_tickets_list_uses_trusted_tenant(env):
     client, tokens = env
     resp = client.get("/tickets", headers={"Authorization": f"Bearer {tokens['a']}"})
     assert resp.status_code == 200
+    assert isinstance(resp.json()["tickets"], list)
+
+
+def test_tickets_list_returns_ticket_objects(env):
+    """回归：曾把 Redis 完整键名（含 :history 子键）当工单号返回，前端无法渲染。"""
+    client, tokens = env
+
+    async def create():
+        return await main.app.state.ticket_store.create("tenant-a", "u1", "退款进度")
+
+    no = asyncio.run(create())
+    for t in client.get("/tickets", headers={"Authorization": f"Bearer {tokens['a']}"}).json()["tickets"]:
+        assert isinstance(t, dict), t
+        assert t["ticket_no"].startswith("T-") and ":" not in t["ticket_no"]
+        assert t["status"] == "open" and t["question"]
+        assert "context" not in t  # 内部字段不外泄
+
+    detail = client.get(f"/tickets/{no}", headers={"Authorization": f"Bearer {tokens['a']}"})
+    assert detail.status_code == 200
+    body = detail.json()
+    assert body["ticket_no"] == no
+    assert [h["status"] for h in body["history"]] == ["open"]
+
+    # 时间线随流转增长
+    client.post(f"/tickets/{no}", json={"status": "dispatched"},
+                headers={"Authorization": f"Bearer {tokens['a']}"})
+    again = client.get(f"/tickets/{no}", headers={"Authorization": f"Bearer {tokens['a']}"}).json()
+    assert [h["status"] for h in again["history"]] == ["open", "dispatched"]
+    assert again["status"] == "dispatched"
+
+
+def test_ticket_detail_isolated_by_tenant(env):
+    client, tokens = env
+
+    async def create():
+        return await main.app.state.ticket_store.create("tenant-a", "u1", "仅 A")
+
+    no = asyncio.run(create())
+    resp = client.get(f"/tickets/{no}", headers={"Authorization": f"Bearer {tokens['b']}"})
+    assert resp.status_code == 404
 
 
 def test_tickets_list_no_credentials_401(env):

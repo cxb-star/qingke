@@ -79,3 +79,27 @@ async def test_list_open_repairs_missing_queue_entry():
     store.r.lists[store._list_key("t1")] = []
     assert await store.list_open("t1") == [no]
     assert await store.list_open("t1") == [no]
+
+
+class FullKeyRedis(FakeRedis):
+    """真实 Redis 的 SCAN 返回完整键名（含 :history 子键），此前会把整串键当工单号。"""
+
+    async def scan_iter(self, match=None):
+        prefix = match[:-1] if match and match.endswith("*") else match
+        for key in list(self.hashes):
+            if key.startswith(prefix):
+                yield key.encode()
+
+
+@pytest.mark.asyncio
+async def test_list_open_returns_short_ids_with_full_redis_keys():
+    store = TicketStore(FullKeyRedis())
+    a = await store.create("t1", "u1", "退款")
+    b = await store.create("t1", "u2", "发票")
+
+    ids = await store.list_open("t1")
+    assert set(ids) == {a, b}
+    assert all(i.startswith("T-") and ":" not in i for i in ids)
+
+    await store.transition("t1", a, "dispatched")
+    assert await store.list_open("t1") == [b]

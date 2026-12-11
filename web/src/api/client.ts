@@ -1,7 +1,7 @@
 // 职责：统一 API 客户端。自动注入 HMAC token、错误码映射（401 重鉴权 / 429 退避重试 / 5xx 友好兜底）、通道切换。
 // 401 重鉴权改为可插拔：setTokenRefresher(fn) 注入"换新 token"逻辑，默认 null = 手动重登兜底。
 import { channelPrefix, sampleDevToken, TOKEN_STORAGE_KEY } from "./adapters";
-import type { Channel, ChatRequest, ChatResponse, HealthStatus, Ticket, TransitionRequest } from "./types";
+import type { Channel, ChatRequest, ChatResponse, HealthStatus, Ticket, TicketHistoryEntry, TransitionRequest } from "./types";
 
 export class ApiError extends Error {
   constructor(
@@ -95,7 +95,10 @@ export function createApiClient(opts: ApiClientOptions = {}) {
   return {
     request,
     chat: (req: ChatRequest) => request<ChatResponse>("POST", "/chat", req),
-    listTickets: () => request<{ tickets: Ticket[] }>("GET", "/tickets").then((r) => r.tickets),
+    listTickets: (status = "open") =>
+      request<{ tickets: Ticket[] }>("GET", `/tickets?status=${encodeURIComponent(status)}`).then((r) => r.tickets),
+    getTicket: (ticket_no: string) =>
+      request<Ticket & { history?: TicketHistoryEntry[] }>("GET", `/tickets/${encodeURIComponent(ticket_no)}`),
     transitionTicket: (ticket_no: string, req: TransitionRequest) =>
       request<{ ok: boolean; ticket_no: string; status: string }>("POST", `/tickets/${ticket_no}`, req),
     health: () => request<{ status: HealthStatus }>("GET", "/mcp/health"),
