@@ -46,8 +46,11 @@ async def main() -> None:
         print("[list] rows:", len(rows), [r.replace("\n", " | ") for r in rows[:4]])
         await page.screenshot(path=str(OUT / "tickets_list_live.png"))
 
-        target = page.locator("li", has_text="T-C0A6EA66").first
-        print("[list] demo ticket present:", await target.count())
+        # 优先挑未关闭的工单（有可点的流转按钮）；否则退回第一行
+        target = page.locator("li").filter(has_not_text="已关闭").first
+        if not await target.count():
+            target = page.locator("li").first
+        print("[list] target:", (await target.inner_text()).replace("\n", " ")[:60] if await target.count() else "none")
         await target.click()
         await page.wait_for_timeout(900)
 
@@ -58,6 +61,9 @@ async def main() -> None:
         steps = await dialog.locator("ol li").all_inner_texts()
         print("[sheet] timeline items:", [s.replace("\n", " ") for s in steps])
         await page.screenshot(path=str(OUT / "tickets_timeline_live.png"))
+        await page.set_viewport_size({"width": 1280, "height": 900})
+        await page.wait_for_timeout(400)
+        await page.screenshot(path=str(OUT / "tickets_timeline_desktop.png"))
 
         # 真实流转：点主按钮 → 等后端返回后时间线应补一条「已关闭」
         btn = dialog.locator("button", has_text="流转到").first
