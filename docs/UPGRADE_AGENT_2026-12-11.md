@@ -59,8 +59,8 @@
 
 ## 3. 还没做（下一步优先级）
 
-1. **前端接管理面板**：`web/src/features/knowledge/` 已有并行工作产出的 `KnowledgePage.tsx`，
-   对接 `/admin/knowledge/*` 即可；同时把工单时间线接到 `TicketDetailSheet`。
+1. **工单时间线接前端**：`/admin/knowledge/tickets/{no}` 已有状态时间线，
+   把时间线渲染接进 `TicketDetailSheet`。
 2. **search_order 接真实订单系统**：`ToolContext.order_service` 预留了接口，
    实现 `query(order_id)` 并注入 `_build_initial_state` 即可，无需改工具层。
 3. **LLM 级流式**：当前是"先完整生成再切片"；要真 token 流，需给 `LLMClient` 加
@@ -68,6 +68,15 @@
 4. **工单列表索引**：`/admin/knowledge/tickets?status=closed` 目前扫描全部 key，
    数据量大时应维护 `tenant:{tid}:tickets:{status}` 索引集合。
 5. **Agent 多个工具调用**：当前只取 `tool_calls[0]`；可扩成循环（多步 ReAct）。
+
+## 5. 后续补丁（同日追加）
+
+- `/kb/*` 收敛完成：`app/routes.py` 删除旧 upload/list/delete/search，
+  前端 `kbClient` 全部改走 `/admin/knowledge/*`（多格式上传 + 混合检索 + 下架）。
+- 新增 `POST /admin/knowledge/upload`（多格式解析、内容指纹幂等）与
+  `GET /admin/knowledge/files`（原文存储目标列表）。
+- `tests/test_kb_tenant_isolation.py` 迁移到 `/admin/knowledge/*`，
+  全量回归 227 passed / 4 skipped。
 
 ## 4. 开关速查
 
