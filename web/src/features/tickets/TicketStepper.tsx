@@ -63,13 +63,12 @@ export function TicketStepper({ current, onPick, pending }: TicketStepperProps) 
                 initial={false}
                 animate={{
                   scale: active ? 1.15 : 1,
-                  backgroundColor: done || active ? "var(--c-primary)" : "var(--surface-2)",
+                  background: done || active ? "var(--c-primary)" : "var(--surface-2)",
                 }}
                 transition={reduced ? {} : { type: "spring", ...springs.snappy }}
                 className={`flex h-6 w-6 items-center justify-center rounded-full text-[10px] font-medium
                   ${clickable ? "cursor-pointer ring-2 ring-[var(--c-primary)]/40" : ""}
                   ${active ? "text-white" : done ? "text-white" : "text-[var(--text-2)]"}`}
-                style={{ background: done || active ? "var(--c-primary)" : "var(--surface-2)" }}
               >
                 {done ? (
                   <svg width="12" height="12" viewBox="0 0 12 12" fill="none">
