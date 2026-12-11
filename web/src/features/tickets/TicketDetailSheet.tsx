@@ -7,7 +7,7 @@ import { CountUp } from "../../components/ui/CountUp";
 import { Button } from "../../components/ui/Button";
 import { TICKET_STATUS_LABELS } from "../../api/adapters";
 import type { Ticket, TicketHistoryEntry, TicketStatus } from "../../api/types";
-import { springs, staggerDelay, isReducedMotion } from "../../motion/tokens";
+import { isReducedMotion } from "../../motion/tokens";
 
 export interface TicketDetailSheetProps {
   open: boolean;
