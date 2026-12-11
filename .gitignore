@@ -60,3 +60,15 @@ web/qa/screenshots/
 
 # Archify
 .archify/
+
+# 运行态 / 用户数据（绝不入库）
+eval/badcase.jsonl
+web/qa/screenshots/
+tmp_diag.txt
+pytest_final.txt
+pytest_report.txt
+_backup/
+
+# 一次性探针脚本（常含硬编码 token / 对话内容）
+web/qa/_debug_*
+web/qa/_probe_*
