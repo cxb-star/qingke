@@ -58,7 +58,18 @@ async def main() -> None:
         steps = await dialog.locator("ol li").all_inner_texts()
         print("[sheet] timeline items:", [s.replace("\n", " ") for s in steps])
         await page.screenshot(path=str(OUT / "tickets_timeline_live.png"))
+
+        # 真实流转：点主按钮 → 等后端返回后时间线应补一条「已关闭」
+        btn = dialog.locator("button", has_text="流转到").first
+        if await btn.count():
+            await btn.click()
+            await page.wait_for_timeout(1500)
+            after = await dialog.inner_text()
+            print("[flow] closed in sheet:", "已关闭" in after)
+            print("[flow] timeline now:", [s.replace("\n", " ") for s in await dialog.locator("ol li").all_inner_texts()])
+            await page.screenshot(path=str(OUT / "tickets_timeline_after_close.png"))
         print("[console] errors:", errors[:5])
+        print("[console] error count:", len(errors))
         await browser.close()
 
 
