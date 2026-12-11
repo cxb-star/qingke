@@ -9,17 +9,19 @@ import { toast } from "./ui/Toast";
 import { client } from "../features/chat/client";
 import { isReducedMotion } from "../motion/tokens";
 
+export type ShellTab = "chat" | "tickets" | "kb";
+
 export interface GlobalShellProps {
   title: string;
-  /** 当前激活的 tab（chat / tickets） */
-  activeTab: "chat" | "tickets";
-  onTab: (t: "chat" | "tickets") => void;
+  /** 当前激活的 tab（chat / tickets / kb） */
+  activeTab: ShellTab;
+  onTab: (t: ShellTab) => void;
   children: React.ReactNode;
   /** 顶栏右侧额外动作（如清空对话），紧跟在健康胶囊前 */
   headerAction?: React.ReactNode;
 }
 
-const TABS: { key: "chat" | "tickets"; label: string; icon: React.ReactNode }[] = [
+const TABS: { key: ShellTab; label: string; icon: React.ReactNode }[] = [
   {
     key: "chat",
     label: "对话",
@@ -36,6 +38,16 @@ const TABS: { key: "chat" | "tickets"; label: string; icon: React.ReactNode }[] 
       <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
         <rect x="4" y="4" width="12" height="12" rx="2" />
         <path d="M8 8h4M8 11h4" />
+      </svg>
+    ),
+  },
+  {
+    key: "kb",
+    label: "知识库",
+    icon: (
+      <svg width="20" height="20" viewBox="0 0 20 20" fill="none" stroke="currentColor" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+        <path d="M4 4h12v12H4z" />
+        <path d="M4 8h12M8 8v8" />
       </svg>
     ),
   },

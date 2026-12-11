@@ -102,7 +102,7 @@ export function TicketsPage() {
   };
 
   return (
-    <GlobalShell title="工单" activeTab="tickets" onTab={(t) => { location.hash = t === "tickets" ? "#tickets" : "#chat"; }}>
+<GlobalShell title="工单" activeTab="tickets" onTab={(t) => { location.hash = "#" + t; }}>
       <div className="flex h-full flex-col">
         <div
           className="flex-1 overflow-y-auto pb-16 md:pb-0"

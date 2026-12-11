@@ -60,9 +60,12 @@ EXPECTED_FIELDS = [
     "sensitive_words",
     "langfuse_public_key", "langfuse_secret_key", "prometheus_port",
 ]
-# 多级兜底（fallback 接入任务）追加的两个字段：允许追加，既有字段名/顺序锁定不动
+# 多级兜底（fallback 接入任务）追加的字段：允许追加，既有字段名/顺序锁定不动
 ADDED_FIELDS_FALLBACK = [
     "allow_dev_token","fallback_webhook_url", "fallback_badcase_path"]
+# Agent 工具路由（ReAct 升级）追加的字段
+ADDED_FIELDS_AGENT_TOOLS = [
+    "agent_tool_routing"]
 
 EXPECTED_DEFAULTS = {
     "allow_dev_token": False,
@@ -95,6 +98,7 @@ EXPECTED_DEFAULTS = {
     "prometheus_port": 9090,
     "fallback_webhook_url": "",
     "fallback_badcase_path": "eval/badcase.jsonl",
+    "agent_tool_routing": False,
 }
 
 
@@ -102,10 +106,11 @@ def test_settings_field_names_and_order_unchanged():
     import config
 
     names = [f.name for f in dataclasses.fields(config.Settings)]
-    # 顺序敏感：原有字段保持位置不变；新增字段（allow_dev_token / fallback_*）允许追加
-    expected_all = list(EXPECTED_FIELDS) + list(ADDED_FIELDS_FALLBACK)
+    # 顺序敏感：原有字段保持位置不变；新增字段（allow_dev_token / fallback_* / agent_tool_routing）允许追加
+    expected_all = list(EXPECTED_FIELDS) + list(ADDED_FIELDS_FALLBACK) + list(ADDED_FIELDS_AGENT_TOOLS)
     # 新增字段集合必须都在
-    assert set(ADDED_FIELDS_FALLBACK) <= set(names), f"missing: {set(ADDED_FIELDS_FALLBACK) - set(names)}"
+    assert set(ADDED_FIELDS_FALLBACK + ADDED_FIELDS_AGENT_TOOLS) <= set(names), \
+        f"missing: {set(ADDED_FIELDS_FALLBACK + ADDED_FIELDS_AGENT_TOOLS) - set(names)}"
     # 原有字段相对顺序不变（取交集按原序）
     orig_in_names = [n for n in names if n in EXPECTED_FIELDS]
     assert orig_in_names == EXPECTED_FIELDS, "original field order changed"
@@ -137,7 +142,8 @@ print(json.dumps(out, ensure_ascii=False, default=str))
                         "LANGFUSE_PUBLIC_KEY", "LANGFUSE_SECRET_KEY",
                         "AUTH_SECRET", "ALLOW_DEV_TOKEN", "ALLOW_LOCAL_ADMIN_OPS",
                         "ANSWER_CACHE_ENABLED", "PROMETHEUS_ENABLED", "PROMETHEUS_PORT",
-                        "FALLBACK_WEBHOOK_URL", "FALLBACK_BADCASE_PATH", "TENANTS"}}
+                        "FALLBACK_WEBHOOK_URL", "FALLBACK_BADCASE_PATH", "TENANTS",
+                        "AGENT_TOOL_ROUTING"}}
     env["PYTHONPATH"] = str(ROOT)
     proc = subprocess.run([sys.executable, "-c", code], cwd=str(ROOT), env=env,
                           capture_output=True, text=True, timeout=60)
@@ -159,6 +165,7 @@ def test_settings_field_defaults_unchanged():
         "tenants": ["default"],
         "prometheus_enabled": True,
         "cache_enabled": True,
+        "agent_tool_routing": False,
     })
     assert defaults == allowed
 

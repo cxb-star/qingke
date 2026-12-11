@@ -1,11 +1,13 @@
 """HTTP + SSE 接口：/chat /tickets /health。
 限流 → 输入过滤 → cache/graph → 输出过滤 → 观测/落 session/audit/ticket。"""
+import asyncio
 import json
 import time
+import hashlib
 
 from app.auth import require_tenant, create_auth_token, HmacAuthVerifier
 from config import settings as _settings
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, File, Request, UploadFile
 from fastapi.responses import StreamingResponse
 from pydantic import BaseModel
 from typing import Optional
@@ -20,6 +22,28 @@ router = APIRouter()
 
 _input_guard = InputGuard()
 _output_guard = OutputGuard()
+
+
+def _sse_chunks(text: str, size: int = 24) -> list[str]:
+    """把答案按句读切成适合流式渲染的小段。
+
+    先按中文/英文标点与换行切句，再把超过 size 的长句硬切成 size 长度的片段，
+    丢弃空段。这样前端能逐句"打字机"式显示，而非一次性收到全文。
+    """
+    if not text:
+        return []
+    import re
+    pieces = re.split(r"(?<=[。！？!?；;\n，,：:])", text)
+    out: list[str] = []
+    for piece in pieces:
+        if not piece:
+            continue
+        if len(piece) <= size:
+            out.append(piece)
+        else:
+            for i in range(0, len(piece), size):
+                out.append(piece[i:i + size])
+    return out
 
 
 class ChatRequest(BaseModel):
@@ -56,12 +80,14 @@ def _tenant_retriever(state, tenant_id: str):
     return Retriever(store, base.embed, rule_index=rule_index, top_k=base.top_k)
 
 
-def _build_initial_state(req: ChatRequest, request: Request, retrieved_docs: list[dict] | None = None) -> dict:
+def _build_initial_state(req: ChatRequest, request: Request, retrieved_docs: list[dict] | None = None,
+                         history: list[dict] | None = None) -> dict:
     state = {
         "user_id": req.user_id,
         "tenant_id": req.tenant_id,
         "session_id": req.session_id,
         "question": req.question,
+        "history": history or [],
         "llm": request.app.state.llm,
         "retriever": _tenant_retriever(request.app.state, req.tenant_id),
         # 第4步：注入 ticket_store，供 ticket_if_needed 节点使用
@@ -115,6 +141,12 @@ async def _persist(request: Request, req: ChatRequest, result: dict):
         question=req.question, answer=answer,
         intent=intent, confidence=confidence,
     )
+    # 多轮历史：仅记录有实际回答的轮次，避免空回复/失败回复污染后续上下文
+    if answer and hasattr(session_store, "append_turn"):
+        try:
+            await session_store.append_turn(tenant_id, session_id, req.question, answer)
+        except Exception:
+            pass
     await audit_log.record(
         tenant_id=tenant_id, user_id=req.user_id, session_id=session_id,
         question=req.question, intent=intent, confidence=confidence,
@@ -159,8 +191,18 @@ async def _run_chat_result(request: Request, req: ChatRequest) -> tuple[dict, bo
             "trace": [{"node": "answer_cache", "status": "hit"}],
         }, True, source_docs, content_versions
 
+    # 读取多轮历史（失败不阻塞主链路）后注入初始状态
+    history: list[dict] = []
+    try:
+        session_store = getattr(request.app.state, "session_store", None)
+        if session_store is not None and hasattr(session_store, "get_history"):
+            history = await session_store.get_history(req.tenant_id, req.session_id)
+    except Exception:
+        history = []
+
     from agent.graph import build_graph
-    result = await build_graph().compile().ainvoke(_build_initial_state(req, request))
+    result = await build_graph().compile().ainvoke(
+        _build_initial_state(req, request, history=history))
     return result, False, source_docs, content_versions
 
 
@@ -283,10 +325,12 @@ async def chat_sse(req: ChatRequest, request: Request):
             result.setdefault("trace", []).append({"node": "persist", "status": "failed", "reason": str(e)})
 
         answer = result.get("answer", "")
-        for chunk in [answer[:20], answer[20:]]:
-            if chunk:
-                p = json.dumps({"chunk": chunk, "done": False}, ensure_ascii=False)
-                yield f"data: {p}\n\n"
+        # 逐段流式：按句读切分（逗号/句号/换行/分号），长句再按 24 字硬切，
+        # 避免前端一次收到整段或只收到两帧（旧的 20 字符二切实际等于假流式）。
+        for chunk in _sse_chunks(answer, size=24):
+            p = json.dumps({"chunk": chunk, "done": False}, ensure_ascii=False)
+            yield f"data: {p}\n\n"
+            await asyncio.sleep(0.01)  # 给前端渲染留出节奏，避免瞬间刷完
         done = json.dumps(
             {"chunk": "", "done": True,
              "confidence": result.get("confidence", 0.0),
@@ -370,3 +414,178 @@ class RefreshTokenRequest(BaseModel):
     tenant_id: Optional[str] = "dev"
 
 from storage import TicketStore
+
+
+# ── 知识库控制面板 ────────────────────────────────────────────────
+
+class UploadResponse(BaseModel):
+    accepted: list[dict]
+    rejected: list[dict]
+    store_target: str
+
+
+class KBListResponse(BaseModel):
+    docs: list[dict]
+    store_target: str
+
+
+class KBDeleteRequest(BaseModel):
+    doc_ids: list[str]
+
+
+class KBSearchRequest(BaseModel):
+    question: str
+    use_llm_opt: bool = True
+    top_k: int = 4
+
+
+class KBSearchResponse(BaseModel):
+    hits: list[dict]
+    confidence: float
+    tiers_used: list[str]
+    llm_opt_applied: bool
+    optimized_query: Optional[str] = None
+
+
+def _require_kb_write():
+    """知识库写操作（上传/删除）闸门：与 scripts/* 的 ALLOW_LOCAL_ADMIN_OPS 一致。"""
+    import os
+    if os.getenv("ALLOW_LOCAL_ADMIN_OPS", "").lower() not in ("1", "true", "yes"):
+        from fastapi import HTTPException
+        raise HTTPException(status_code=403,
+                            detail="admin ops disabled (set ALLOW_LOCAL_ADMIN_OPS=true)")
+
+
+def _kb_file_store(request: Request, target: str | None = None):
+    from knowledge.cloud_store import KnowledgeFileStore
+    # 每次请求可显式指定 local / s3；未指定时用启动配置的默认目标
+    chosen = (target or getattr(request.app.state, "kb_store_target", "local") or "local").strip().lower()
+    if chosen not in ("local", "s3"):
+        chosen = "local"
+    return KnowledgeFileStore(target=chosen)
+
+
+def _kb_hybrid_retriever(request: Request, tenant_id: str):
+    """构建混合检索器：复用 startup 注入的 retriever / vector_store / llm。"""
+    from knowledge.retrieval import HybridRetriever
+    base = _tenant_retriever(request.app.state, tenant_id)
+    vs = request.app.state.vector_store
+    llm_client = getattr(request.app.state, "llm", None)
+
+    async def _llm_call(prompt: str) -> str:
+        return await llm_client.ainvoke(prompt)
+
+    # 只有真正配了 LLM 才启用提示词优化层，否则每轮检索都会发一个注定失败的请求。
+    # 用 is_configured 而非直接看 settings：注入的桩对象若不声明该属性，视为可用。
+    llm_ready = llm_client is not None and getattr(llm_client, "is_configured", True)
+    return HybridRetriever(
+        retriever=base,
+        vector_store=vs,
+        corpus_loader=vs.list_all,
+        llm=_llm_call if llm_ready else None,
+        top_k=base.top_k,
+    )
+
+
+@router.post("/kb/upload", response_model=UploadResponse)
+async def kb_upload(files: list[UploadFile] = File(...),
+                    store_target: str = "local",
+                    request: Request = None):
+    """上传多格式文件 → 解析文本 → 切块 embed → 写向量库 + 原文落存储目标。
+    失败文件逐条 rejected，不阻塞整批。"""
+    from knowledge.parsers import extract_text
+    from knowledge.ingestion import ingest_document
+    tenant_id = await require_tenant(request, None)
+    _require_kb_write()
+    st = request.app.state
+    embed_fn = st.embed.embed if getattr(st, "embed", None) else None
+    vs = st.vector_store
+    fs = _kb_file_store(request, store_target)
+
+    accepted, rejected = [], []
+    for uf in files:
+        name = uf.filename or "unnamed"
+        data = await uf.read()
+        text, err = extract_text(data, name)
+        if text is None:
+            rejected.append({"file": name, "reason": err})
+            continue
+        # 内容指纹 → doc_id（幂等重放）
+        digest = hashlib.sha1(text.encode("utf-8")).hexdigest()[:12]
+        doc_id = f"kb_{digest}"
+        try:
+            chunks = await ingest_document(
+                vs, tenant_id, text, doc_type="kb",
+                embedding_model=embed_fn,
+                answer_cache=getattr(st, "answer_cache", None),
+            )
+            put = fs.put(tenant_id, doc_id, data)
+            accepted.append({
+                "file": name, "doc_id": doc_id, "chunks": len(chunks),
+                "chars": len(text), "store_target": put.target,
+            })
+        except Exception as e:
+            rejected.append({"file": name, "reason": f"ingest failed: {e.__class__.__name__}: {e}"})
+    return UploadResponse(accepted=accepted, rejected=rejected, store_target=fs.target)
+
+
+@router.get("/kb/list", response_model=KBListResponse)
+async def kb_list(request: Request):
+    """列出当前租户知识库文档（含 content_version，供缓存失效校验）。"""
+    tenant_id = await require_tenant(request, None)
+    st = request.app.state
+    docs = await st.vector_store.list_all(tenant_id)
+    fs = _kb_file_store(request)
+    out = []
+    for did, info in docs.items():
+        out.append({
+            "doc_id": did,
+            "archived": info.get("archived", False),
+            "content_version": info.get("content_version", 0),
+            "keyword": (info.get("metadata") or {}).get("keyword", ""),
+            "chars": len(info.get("text", "")),
+        })
+    return KBListResponse(docs=out, store_target=fs.target)
+
+
+@router.post("/kb/delete")
+async def kb_delete(req: KBDeleteRequest, request: Request):
+    """下架文档（向量库 archive + 原文删除 + 缓存失效）。"""
+    tenant_id = await require_tenant(request, None)
+    _require_kb_write()
+    st = request.app.state
+    await st.vector_store.archive(tenant_id, req.doc_ids, archived=True,
+                                  answer_cache=getattr(st, "answer_cache", None))
+    fs = _kb_file_store(request)
+    # chunk 主键是 doc_{digest}_chunk_N，原文存的是 kb_{digest}；按同一 digest 反推原文键
+    file_keys = set()
+    for did in req.doc_ids:
+        base = did.split("_chunk_", 1)[0]
+        if base.startswith("doc_"):
+            file_keys.add("kb_" + base[len("doc_"):])
+        else:
+            file_keys.add(base)
+    removed = fs.delete(tenant_id, sorted(file_keys))
+    return {"ok": True, "archived": len(req.doc_ids), "files_removed": removed}
+
+
+@router.post("/kb/search", response_model=KBSearchResponse)
+async def kb_search(req: KBSearchRequest, request: Request):
+    """混合检索：语义 ∥ 直觉小模型 ∥ LLM 提示词优化，返回合适数据。"""
+    tenant_id = await require_tenant(request, None)
+    st = request.app.state
+    hr = _kb_hybrid_retriever(request, tenant_id)
+    hr.enable_llm_opt = req.use_llm_opt
+    hr.top_k = max(1, min(req.top_k, 10))
+    result = await hr.retrieve(req.question, tenant_id)
+    return KBSearchResponse(
+        hits=[
+            {"doc_id": h.doc_id, "text": h.text, "score": h.score,
+             "via": h.via, "content_version": h.content_version}
+            for h in result.hits
+        ],
+        confidence=result.confidence,
+        tiers_used=result.tiers_used,
+        llm_opt_applied=result.llm_opt_applied,
+        optimized_query=result.optimized_query,
+    )

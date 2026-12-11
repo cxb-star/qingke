@@ -15,6 +15,7 @@ from knowledge.retriever import Retriever
 from answer_cache import AnswerCache
 from storage import SessionStore, ProfileStore, TicketStore, AuditLog
 from app.routes import router
+from app.admin_routes import router as admin_router
 import app.mcp_server as _mcp  # /mcp/* 路由模块
 
 try:  # 可观测性依赖缺失时降级为不启用（与 LLM/Embedding 的工厂降级一致）
@@ -25,6 +26,7 @@ except ImportError:  # pragma: no cover
 app = FastAPI(title="倾客 · 企业级客服 Agent")
 app.include_router(router)
 app.include_router(_mcp.mcp_router)  # /mcp/chat /mcp/tickets /mcp/health
+app.include_router(admin_router)     # /admin/knowledge/* 知识库管理面板后端
 
 
 def _get_redis():
@@ -117,6 +119,8 @@ async def startup(rule_index: dict[str, list[str]] | None = None):
         badcase_path=settings.fallback_badcase_path,
     )
     app.state.answer_cache = AnswerCache(app.state.redis) if settings.cache_enabled else None
+    # 知识库控制面板：原文存储目标（local / s3），s3 不可用时自动降级为本地
+    app.state.kb_store_target = os.getenv("KB_STORE_TARGET", "local").strip().lower() or "local"
     if settings.prometheus_enabled:
         from prometheus_client import CONTENT_TYPE_LATEST, generate_latest
         from starlette.responses import Response

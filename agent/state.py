@@ -33,6 +33,13 @@ class AgentState(TypedDict, total=False):
     ticket_no: str | None
     created_ticket: bool
 
+    # Agent 工具路由（ReAct 升级）：plan 是 plan_action 选出的动作
+    #   {"tool": "search_order"|"lookup_policy"|"create_ticket", "args": {...}}
+    # tool_result 是工具执行结果（成功/失败都记录，供生成节点引用）
+    plan: dict
+    tool_result: dict
+    direct_answer: bool
+
     # 运行时注入（不进 LangGraph 序列化）
     llm: object
     retriever: object

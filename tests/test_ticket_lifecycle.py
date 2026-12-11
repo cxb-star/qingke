@@ -19,6 +19,10 @@ class FakeRedis:
         self.lists.setdefault(key, []).insert(0, value)
         return 1
 
+    def rpush(self, key, value):
+        self.lists.setdefault(key, []).append(value)
+        return 1
+
     def lrem(self, key, count, value):
         before = len(self.lists.get(key, []))
         self.lists[key] = [x for x in self.lists.get(key, []) if x != value]

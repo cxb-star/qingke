@@ -23,6 +23,8 @@ env/
 # Data / DB
 data/chroma/
 data/qdrant/
+# 知识库控制面板：上传原文的本地落盘目录（运行态数据，不入库）
+knowledge/store_targets/local/
 
 # IDE
 .vscode/

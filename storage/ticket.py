@@ -1,5 +1,7 @@
 """工单：Redis Hash ticket:{no} + List tickets:open。
 兼容 redis.asyncio 和 redis 同步客户端（duck typing）。"""
+import json
+import time
 import redis.asyncio as aioredis
 import uuid
 
@@ -14,6 +16,9 @@ class TicketStore:
     def _list_key(self, tenant_id: str) -> str:
         return f"tenant:{tenant_id}:tickets:open"
 
+    def _history_key(self, tenant_id: str, no: str) -> str:
+        return f"tenant:{tenant_id}:ticket:{no}:history"
+
     async def _hset_all(self, key: str, mapping: dict):
         for k, v in mapping.items():
             res = self.r.hset(key, k, v)
@@ -24,15 +29,39 @@ class TicketStore:
                     team: str = "general", priority: str = "normal",
                     context: dict | None = None) -> str:
         no = f"T-{uuid.uuid4().hex[:8].upper()}"
+        now = int(time.time())
         await self._hset_all(self._key(tenant_id, no), {
             "no": no, "user_id": user_id, "question": question,
             "team": team, "priority": priority, "status": "open",
             "context": str(context or {}),
+            "created_at": str(now), "updated_at": str(now),
         })
+        await self._append_history(tenant_id, no, "open", at=now)
         res = self.r.lpush(self._list_key(tenant_id), no)
         if hasattr(res, "__await__"):
             await res
         return no
+
+    async def _append_history(self, tenant_id: str, no: str, status: str, at: int | None = None):
+        line = json.dumps({"status": status, "at": int(at or time.time())}, ensure_ascii=False)
+        res = self.r.rpush(self._history_key(tenant_id, no), line)
+        if hasattr(res, "__await__"):
+            await res
+
+    async def history(self, tenant_id: str, no: str) -> list[dict]:
+        """工单状态流转历史（旧→新），供管理面板时间线展示。"""
+        res = self.r.lrange(self._history_key(tenant_id, no), 0, -1)
+        if hasattr(res, "__await__"):
+            res = await res
+        out: list[dict] = []
+        for item in res or []:
+            if isinstance(item, bytes):
+                item = item.decode()
+            try:
+                out.append(json.loads(item))
+            except (json.JSONDecodeError, TypeError):
+                continue
+        return out
 
     async def list_open(self, tenant_id: str) -> list[str]:
         open_tickets = []
@@ -70,7 +99,7 @@ class TicketStore:
         data = self.r.hgetall(self._key(tenant_id, no))
         if hasattr(data, "__await__"):
             data = await data
-        return {k: v for k, v in data.items()} if data else None
+        return {_decode(k): _decode(v) for k, v in data.items()} if data else None
 
     async def transition(self, tenant_id: str, no: str, status: str) -> str:
         if status not in ("dispatched", "resolved", "closed"):
@@ -84,9 +113,10 @@ class TicketStore:
         order = ["open", "dispatched", "resolved", "closed"]
         if current not in order or order.index(status) != order.index(current) + 1:
             raise ValueError(f"invalid transition: {current} -> {status}")
-        res = self.r.hset(self._key(tenant_id, no), "status", status)
-        if hasattr(res, "__await__"):
-            await res
+        now = int(time.time())
+        await self._hset_all(self._key(tenant_id, no), {
+            "status": status, "updated_at": str(now)})
+        await self._append_history(tenant_id, no, status, at=now)
         if status != "open":
             lr = self.r.lrem(self._list_key(tenant_id), 0, no)
             if hasattr(lr, "__await__"):

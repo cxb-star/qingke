@@ -271,3 +271,154 @@ async def ticket_if_needed(state: AgentState) -> dict:
         "need_human": True,
         "trace": [{"node": "ticket", "status": "created", "ticket_no": no}],
     }
+
+# ── Agent 工具路由（ReAct 升级，AGENT_TOOL_ROUTING=true 时启用）─────────────
+
+_PLAN_PROMPT = """你是客服 Agent 的决策器。根据用户问题，决定下一步动作。
+
+可用动作（工具）：
+- search_order(order_id)：查询订单/物流，需要订单号
+- lookup_policy(query)：检索知识库文档（政策/规则/FAQ）
+- create_ticket(summary)：用户明确要转人工/投诉/需要人工处理时建工单
+- direct_answer：问题简单且你能直接回答（如问候、闲聊）时选它
+
+规则：
+1. 问题涉及具体订单/物流 → search_order（从问题中提取订单号；没有订单号就先追问）
+2. 政策/规则/售后流程类 → lookup_policy
+3. 明确转人工/投诉/情绪激烈 → create_ticket
+4. 只有寒暄或你能确定回答 → direct_answer
+5. 不确定时优先 lookup_policy
+
+只输出 JSON：{{"tool": "工具名", "args": {{...}}, "reason": "一句话"}}
+用户问题：{question}
+"""
+
+
+async def plan_action(state: AgentState) -> dict:
+    """ReAct 规划节点：让 LLM 通过 tools 参数选择工具；端点不支持 tools 时降级 direct_answer。"""
+    from agent.tools import TOOL_SCHEMAS
+
+    llm = state.get("llm")
+    question = state["question"]
+
+    # 无 LLM：不规划，交回 retrieve 维持旧行为
+    if llm is None:
+        return {"plan": {"tool": "lookup_policy", "args": {"query": question}, "reason": "no_llm_fallback"},
+                "trace": [{"node": "plan_action", "status": "fallback_no_llm"}]}
+
+    prompt = _PLAN_PROMPT.format(question=question)
+    try:
+        message = await llm.ainvoke_with_tools(prompt, TOOL_SCHEMAS)
+    except NotImplementedError:
+        # 端点无工具能力：降级为"总是先查知识库"，等价于旧 RAG 路径
+        return {"plan": {"tool": "lookup_policy", "args": {"query": question}, "reason": "tools_unsupported"},
+                "trace": [{"node": "plan_action", "status": "tools_unsupported"}]}
+    except Exception:
+        return {"plan": {"tool": "lookup_policy", "args": {"query": question}, "reason": "plan_error"},
+                "trace": [{"node": "plan_action", "status": "error"}]}
+
+    tool_calls = message.get("tool_calls") or []
+    if tool_calls:
+        fn = tool_calls[0].get("function", {})
+        name = fn.get("name", "")
+        raw_args = fn.get("arguments", "{}")
+        try:
+            args = json.loads(raw_args) if isinstance(raw_args, str) else (raw_args or {})
+        except (json.JSONDecodeError, ValueError):
+            args = {}
+        if name in ("search_order", "lookup_policy", "create_ticket"):
+            default_args = {"search_order": {"order_id": ""}, "lookup_policy": {"query": question},
+                            "create_ticket": {"summary": question}}[name]
+            merged = {**default_args, **(args or {})}
+            return {"plan": {"tool": name, "args": merged, "reason": "llm_tool_call"},
+                    "trace": [{"node": "plan_action", "status": "tool", "tool": name}]}
+
+    # LLM 选择直接回答
+    return {"plan": {"tool": "direct_answer", "args": {}, "reason": "llm_direct"},
+            "content_hint": message.get("content", ""),
+            "trace": [{"node": "plan_action", "status": "direct"}]}
+
+
+async def call_tool(state: AgentState) -> dict:
+    """执行 plan 选中的工具，结果写入 state.tool_result；建单类工具顺带落工单号。"""
+    from agent.tools import ToolContext, run_tool
+
+    plan = state.get("plan") or {}
+    name = plan.get("tool", "")
+    args = plan.get("args", {}) or {}
+
+    ctx = ToolContext(
+        tenant_id=state.get("tenant_id", "default"),
+        user_id=state.get("user_id", "unknown"),
+        history=state.get("history", []),
+        retriever=state.get("retriever"),
+        fallback=state.get("fallback"),
+        order_service=state.get("order_service"),
+    )
+    result = await run_tool(name, args, ctx)
+
+    update = {"tool_result": result,
+              "trace": [{"node": "call_tool", "tool": name, "ok": bool(result.get("ok"))}]}
+    if name == "lookup_policy" and result.get("ok"):
+        # 回填检索结果，复用既有置信度三段路由（≥0.7 直出 / 0.4~0.7 标参考 / <0.4 追问）
+        docs = result.get("result") or []
+        update["retrieved_docs"] = docs
+        update["confidence"] = float(result.get("confidence", 0.0))
+        update["sources"] = [f"[来源{i + 1}]" for i in range(len(docs))]
+    if name == "create_ticket" and result.get("ok") and result.get("ticket_no"):
+        update["ticket_no"] = result["ticket_no"]
+        update["created_ticket"] = True
+        update["need_human"] = True
+    return update
+
+
+async def generate_from_tool(state: AgentState) -> dict:
+    """基于工具结果生成回答：知识库结果走既有生成；订单/直接回答走 LLM 或有据应答。"""
+    from guardrails.timeout import complete_with_retry, LLMUnavailable
+
+    plan = state.get("plan") or {}
+    tool = plan.get("tool", "")
+    tool_result = state.get("tool_result") or {}
+
+    # 建单：直接把 fallback 返回的 message 作为回答（含工单号）
+    if tool == "create_ticket":
+        return {"answer": tool_result.get("message", ""),
+                "need_human": True,
+                "ticket_no": tool_result.get("ticket_no") or state.get("ticket_no"),
+                "trace": [{"node": "generate_answer", "status": "ticket_via_tool"}]}
+
+    llm = state.get("llm")
+    if llm is None:
+        return {"answer": tool_result.get("message", "") or "LLM 未配置", "need_human": True}
+
+    # search_order：把工具消息作为事实交给 LLM 组织语言，禁止编造
+    if tool == "search_order":
+        facts = tool_result.get("message", "") if tool_result.get("ok") else f"订单查询失败：{tool_result.get('error','')}"
+        prompt = (
+            "你是客服。只能依据下列订单系统返回的事实回答，不要编造订单状态。\n"
+            f"事实：{facts}\n用户问题：{state['question']}"
+        )
+        try:
+            answer = await complete_with_retry(llm, prompt, tenant_id=state.get("tenant_id", "default"))
+        except LLMUnavailable:
+            return {"answer": facts, "need_human": True}
+        return {"answer": answer, "trace": [{"node": "generate_answer", "status": "order_from_tool"}]}
+
+    # direct_answer：无检索依据的直接回答（仅用于寒暄/明确无需查库的场景）
+    hint = state.get("content_hint", "")
+    if hint:
+        return {"answer": hint, "trace": [{"node": "generate_answer", "status": "direct_answer"}]}
+    try:
+        answer = await complete_with_retry(llm, state["question"], tenant_id=state.get("tenant_id", "default"))
+    except LLMUnavailable:
+        return {"answer": "", "need_human": True}
+    return {"answer": answer, "trace": [{"node": "generate_answer", "status": "direct_answer"}]}
+
+
+def route_after_plan(state: AgentState) -> str:
+    """plan_action 之后的分流：direct_answer / call_tool(执行后生成)。"""
+    plan = state.get("plan") or {}
+    tool = plan.get("tool", "")
+    if tool == "direct_answer":
+        return "direct"
+    return "tool"

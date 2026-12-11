@@ -263,6 +263,36 @@ python -m scripts.review_gate --tenant default --doc docs/sample_policy.txt --ac
 
 HMAC 凭证格式：`base64url(payload).base64url(sig)`，`payload={"tenant_id": ...}`，`sig=HMAC-SHA256(AUTH_SECRET, payload_b64)`。本地可用 `/dev/refresh-token` 或 `app.auth.create_auth_token(secret, tenant_id)` 生成。
 
+### 知识库管理面板 API（`/admin/knowledge/*`）
+
+面向运营后台的知识库与工单管理接口，全部按 HMAC 凭证隔离租户：
+
+| 方法 | 路径 | 说明 | 闸门 |
+| --- | --- | --- | --- |
+| GET | `/admin/knowledge/docs?q=&limit=&offset=` | 文档分页列表，按正文/关键词/ID 过滤 | 鉴权 |
+| GET | `/admin/knowledge/docs/{doc_id}` | 单篇文档详情（`max_chars` 截断） | 鉴权 |
+| GET | `/admin/knowledge/stats` | 概览：总数/已归档/按 doc_type 计数 | 鉴权 |
+| POST | `/admin/knowledge/ingest` | 入库文档（切块→embedding→upsert，`keyword` 进规则索引） | 鉴权 + `ALLOW_LOCAL_ADMIN_OPS` |
+| POST | `/admin/knowledge/archive` | 下架文档并失效相关答案缓存 | 鉴权 + `ALLOW_LOCAL_ADMIN_OPS` |
+| GET | `/admin/knowledge/tickets?status=` | 工单列表（含状态流转时间线） | 鉴权 |
+| GET | `/admin/knowledge/tickets/{ticket_no}` | 工单详情 + 全量时间线 | 鉴权 |
+
+> 写操作受 `ALLOW_LOCAL_ADMIN_OPS` 保护（与 `scripts/*` 同一闸门），未开启返回 403；读操作只需租户鉴权。
+
+### Agent 工具路由（ReAct，`AGENT_TOOL_ROUTING=true` 开启）
+
+默认关闭时，链路仍是「规则/向量双路检索 → 置信度三段路由 → 生成」的经典 RAG。
+开启后，规则快路径未命中时先插入 `plan_action` 节点，由 LLM 通过 OpenAI 兼容 `tools` 参数在
+`search_order` / `lookup_policy` / `create_ticket` / `direct_answer` 之间选择，再执行对应工具：
+
+- `lookup_policy` → 回填检索结果，继续走既有置信度三段路由（行为一致）；
+- `search_order` → 未接入订单系统时明确告知「无法自动查询」，不编造；
+- `create_ticket` → 复用多级兜底建单（webhook + badcase 不变）；
+- `direct_answer` → 仅用于寒暄等无需查库场景。
+
+端点不支持 `tools` 参数时自动降级为「先查知识库」，不影响可用性。多轮上下文来自 Redis 会话历史
+（最近 10 轮，`SessionStore.get_history`），已接入生成节点的 prompt。
+
 ---
 
 ## 鉴权契约

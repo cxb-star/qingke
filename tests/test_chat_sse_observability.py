@@ -148,9 +148,13 @@ def test_sse_short_answer_single_chunk_plus_done(monkeypatch):
     assert frames[1]["chunk"] == ""
 
 
-def test_sse_long_answer_splits_at_20_char_boundary(monkeypatch):
-    """Answer > 20 chars → 2 chunk frames + 1 done frame, split at char 20."""
-    answer = "一二三四五六七八九十一二三四五六七八九十一二三四五六七八九十 [来源1]"  # 30 chars + [来源1]
+def test_sse_long_answer_streams_multiple_chunks(monkeypatch):
+    """Answer > one chunk → multiple chunk frames whose concatenation equals the answer.
+
+    （原实现固定 20 字符二切；现在按句读/24 字切片，帧数不固定，
+      但契约一致：所有 done=False 帧的 chunk 拼接必须无损还原答案。）
+    """
+    answer = "您好，退款需要 7 天内申请，并且商品需保持完好。请问您的订单号是多少？ [来源1]"
     stub_llm, stub_retriever, stub_cache = _sse_setup(monkeypatch, answer=answer)
 
     with TestClient(main.app) as client:
@@ -165,13 +169,11 @@ def test_sse_long_answer_splits_at_20_char_boundary(monkeypatch):
         )
         frames = _parse_sse(response.text)
 
-    assert len(frames) == 3  # 2 chunks + 1 done
-    assert frames[0]["done"] is False
-    assert frames[0]["chunk"] == answer[:20]
-    assert frames[1]["done"] is False
-    assert frames[1]["chunk"] == answer[20:]
-    assert frames[2]["done"] is True
-    assert frames[2]["chunk"] == ""
+    chunk_frames = [f for f in frames if f.get("done") is False]
+    assert len(chunk_frames) >= 2  # 长答案确实被切成多帧流式输出
+    assert "".join(f["chunk"] for f in chunk_frames) == answer  # 无损重组
+    assert frames[-1]["done"] is True
+    assert frames[-1]["chunk"] == ""
 
 
 def test_sse_done_frame_has_complete_fields(monkeypatch):

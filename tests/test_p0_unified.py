@@ -41,6 +41,8 @@ ALLOWED_EXTRA_REQUIREMENTS = {
     "pytest-asyncio>=0.23",
     # 第五批：S3 冷备 SDK（backup_to_s3.py 惰性 import，测试用 sys.modules 注入 stub）
     "boto3>=1.35",
+    # 控制面板：/kb/upload 多格式文件上传（FastAPI 表单解析必需依赖）
+    "python-multipart>=0.0.9",
 }
 
 
@@ -172,7 +174,9 @@ async def test_fake_and_qdrant_search_same_contract(monkeypatch):
     qdrant_res = await qdrant.search("退货", "t1")
     await qdrant.aclose()
 
-    assert set(fake_res[0]) == set(qdrant_res[0]) == {"id", "score", "text"}
+    # 控制面板升级：两个实现都补了 content_version（供缓存失效/版本一致性判断），
+    # 契约字段集合同步为四字段，仍要求 Fake 与 Qdrant 完全一致。
+    assert set(fake_res[0]) == set(qdrant_res[0]) == {"id", "score", "text", "content_version"}
     assert fake_res[0]["id"] == qdrant_res[0]["id"] == "d1"
 
 

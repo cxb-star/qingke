@@ -59,7 +59,7 @@ export function ChatPage() {
     <GlobalShell
       title="倾客 · 客服对话"
       activeTab="chat"
-      onTab={(t) => { location.hash = t === "tickets" ? "#tickets" : "#chat"; }}
+      onTab={(t) => { location.hash = "#" + t; }}
       headerAction={
         messages.length > 0 ? (
           <motion.button

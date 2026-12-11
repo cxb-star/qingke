@@ -185,7 +185,8 @@ class FakeVectorStore(VectorStore):
                     score = 0.9
                 else:
                     continue
-            results.append({"id": doc_id, "score": round(score, 4), "text": text})
+            results.append({"id": doc_id, "score": round(score, 4), "text": text,
+                            "content_version": item.get("content_version", 0)})
         results.sort(key=lambda x: x["score"], reverse=True)
         return results[:n]
 
@@ -429,6 +430,7 @@ class QdrantVectorStore(VectorStore):
                 "id": str(payload.get("doc_id", getattr(point, "id", ""))),
                 "score": round(float(score), 4),
                 "text": payload.get("text", ""),
+                "content_version": int(payload.get("content_version", 0)),
             })
         return results
 

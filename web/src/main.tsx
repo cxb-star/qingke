@@ -6,6 +6,7 @@ import { DemoPage } from "./DemoPage";
 import { StoryPage } from "./StoryPage";
 import { ChatPage } from "./features/chat/ChatPage";
 import { TicketsPage } from "./features/tickets/TicketsPage";
+import { KnowledgePage } from "./features/knowledge/KnowledgePage";
 import { RouteTransition } from "./features/layout/RouteTransition";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Toaster } from "./components/ui/Toast";
@@ -14,11 +15,12 @@ import { ensureLiveToken, readDevSecret, writeDevSecret } from "./api/hmac";
 import { TOKEN_STORAGE_KEY } from "./api/adapters";
 import "./index.css";
 
-type PageKey = "chat" | "tickets" | "story" | "demo";
+type PageKey = "chat" | "tickets" | "story" | "demo" | "kb";
 
 function resolve(hash: string): PageKey {
   if (hash === "#story") return "story";
   if (hash === "#tickets") return "tickets";
+  if (hash === "#kb") return "kb";
   if (hash === "#demo") return "demo";
   return "chat";
 }
@@ -28,6 +30,7 @@ const PAGES: Record<PageKey, () => React.JSX.Element> = {
   tickets: () => <TicketsPage />,
   story: () => <StoryPage />,
   demo: () => <DemoPage />,
+  kb: () => <KnowledgePage />,
 };
 
 const historyStack: string[] = [location.hash || "#chat"];

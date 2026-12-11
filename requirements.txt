@@ -11,6 +11,8 @@ prometheus-client>=0.20
 langfuse>=4.0
 pydantic>=2.0
 python-dotenv>=1.0
+# 控制面板：/kb/upload 多格式文件上传（FastAPI 表单解析必需）
+python-multipart>=0.0.9
 
 # ── 运维：S3/OSS 审计日志冷备（scripts/backup_to_s3.py）──────────────
 boto3>=1.35

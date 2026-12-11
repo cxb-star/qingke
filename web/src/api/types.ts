@@ -51,3 +51,42 @@ export interface Ticket {
 export type Channel = "direct" | "mcp";
 
 export type HealthStatus = "ok" | "slow" | "down";
+
+// ---- 知识库控制面板（/kb/*）----
+
+export type KbStoreTarget = "local" | "s3";
+
+export interface KbUploadResult {
+  accepted: { file: string; doc_id: string; chunks: number; chars: number; store_target: string }[];
+  rejected: { file: string; reason: string }[];
+  store_target: string;
+}
+
+export interface KbDoc {
+  doc_id: string;
+  archived: boolean;
+  content_version: number;
+  keyword: string;
+  chars: number;
+}
+
+export interface KbListResult {
+  docs: KbDoc[];
+  store_target: string;
+}
+
+export interface KbSearchHit {
+  doc_id: string;
+  text: string;
+  score: number;
+  via: string[];
+  content_version: number;
+}
+
+export interface KbSearchResult {
+  hits: KbSearchHit[];
+  confidence: number;
+  tiers_used: string[];
+  llm_opt_applied: boolean;
+  optimized_query?: string | null;
+}

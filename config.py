@@ -70,5 +70,10 @@ class Settings:
     cache_enabled: bool = os.getenv("ANSWER_CACHE_ENABLED", "true").lower() in ("1", "true", "yes")
     tenants: tuple[str, ...] = tuple(t.strip() for t in os.getenv("TENANTS", "default").split(",") if t.strip())
 
+    # Agent tool routing（ReAct 工具调用路径）：默认关，开启后 classify_intent 之后插入
+    # plan_action 节点，让 LLM 通过 tools 参数显式选择 search_order / lookup_policy /
+    # create_ticket 工具，而非固定 RAG pipeline。生产可灰度。
+    agent_tool_routing: bool = os.getenv("AGENT_TOOL_ROUTING", "false").lower() in ("1", "true", "yes")
+
 
 settings = Settings()

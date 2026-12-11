@@ -164,11 +164,12 @@ async def test_search_maps_points_to_id_score_text():
 
     results = await store.search("怎么退货", "t1", 2)
 
+    # search 结果统一带 content_version（缓存失效/版本校验用），payload 未提供时为 0
     assert results == [
-        {"id": "d1", "score": 0.91, "text": "退货政策"},
-        {"id": "d2", "score": 0.4, "text": "发票说明"},
+        {"id": "d1", "score": 0.91, "text": "退货政策", "content_version": 0},
+        {"id": "d2", "score": 0.4, "text": "发票说明", "content_version": 0},
     ]
-    assert all(set(r) == {"id", "score", "text"} for r in results)
+    assert all(set(r) == {"id", "score", "text", "content_version"} for r in results)
     call = stub.kwargs_of("query_points")
     assert call["limit"] == 2
     assert call["with_payload"] is True
@@ -220,7 +221,7 @@ async def test_search_supports_async_embed_model():
     results = await store.search("异步 embedding", "t1")
 
     assert calls == ["异步 embedding"]
-    assert results == [{"id": "d1", "score": 1.0, "text": "t"}]
+    assert results == [{"id": "d1", "score": 1.0, "text": "t", "content_version": 0}]
 
 
 @pytest.mark.asyncio
