@@ -2,6 +2,8 @@
 
 倾客（qingke）是一个可多租户部署的企业级客服 Agent：用 LangGraph 编排「意图分类 → 检索 → 生成/追问 → 工单」的完整链路，配合 RAG 双路检索、多租户 HMAC 鉴权、限流/熔断/超时护栏、多级人工兜底、Langfuse + Prometheus 可观测，以及一套 S3 审计冷备 / 文档审核闸门 / 重索引的运维脚本。前端是 React + Vite + Tailwind，由后端以静态文件方式托管。
 
+当前版本 **v0.3.0**：前端已整体重做为「石墨控制台」（深色优先，浅色真对应），三个视图共用一套设计语言。视觉决策见 [`DESIGN.md`](DESIGN.md)，产品事实见 [`PRODUCT.md`](PRODUCT.md)，版本与哈希记录见 [`CHANGELOG.md`](CHANGELOG.md)。
+
 > 这份 README 是基于当前代码实际行为写的。各能力「降级而非报错」的设计（没配 LLM / 向量库 / 鉴权时系统仍然能跑起来，只是对应能力关闭）是本项目一个很重要的特性，下文会反复出现。
 
 ---
@@ -21,6 +23,7 @@
 - [压测](#压测)
 - [测试](#测试)
 - [生产部署注意项](#生产部署注意项)
+- [版本记录](#版本记录)
 
 ---
 
@@ -72,6 +75,7 @@ qingke/
 ├─ app/                    # FastAPI 入口与路由
 │  ├─ main.py              # 生命周期 / 依赖注入 / 静态托管（最后挂载）
 │  ├─ routes.py            # /chat /chat/sse /tickets /dev/refresh-token
+│  ├─ admin_routes.py      # /admin/knowledge/*（文档、上传、检索、工单时间线）
 │  ├─ auth.py              # HMAC 多租户鉴权（可注入 verifier）
 │  └─ mcp_server.py        # /mcp/chat /mcp/tickets /mcp/health
 ├─ agent/                  # LangGraph 编排
@@ -114,8 +118,14 @@ qingke/
 │  ├─ drive.py            # 并发打 /chat /chat/sse
 │  └─ runner.py           # RunStats / build_report
 ├─ web/                   # React 18 + Vite + TS + Tailwind + framer-motion + zustand
+│  ├─ src/components/     # 壳层（GlobalShell）、图标集、UI 原子件
+│  ├─ src/features/       # chat / tickets / knowledge / settings / layout
+│  ├─ src/index.css       # 石墨控制台主题令牌（暗色默认 + 亮色）
 │  └─ (构建产物 dist/ 由后端静态托管)
 ├─ tests/                 # pytest（单租户/多租户鉴权/E2E/Qdrant/护栏/兜底/压测等）
+├─ PRODUCT.md             # 产品事实（用户、定位、约束）
+├─ DESIGN.md              # 视觉世界与主题令牌定义
+├─ CHANGELOG.md           # 版本记录 + 提交哈希台账
 ├─ docs/sample_policy.txt # 入库样例文档
 ├─ docs/loadtest_baseline.md
 ├─ .env.example            # 环境变量模板（带详细注释）
@@ -129,6 +139,7 @@ qingke/
 后端：FastAPI + uvicorn（async）、LangGraph、Qdrant（`qdrant-client`，余弦）、Redis（`redis>=5`，客户端默认走 RESP2 兼容老 Redis）、httpx（调 OpenAI 兼容 LLM/Embedding）、Prometheus（`prometheus-client`）、Langfuse 4.x（OpenTelemetry 观测模型）、boto3（S3/OSS 冷备）、fakeredis（本地/测试降级）、python-dotenv、pydantic。
 
 前端：React 18、Vite、TypeScript、Tailwind、framer-motion、zustand，产物用后端 `StaticFiles` 托管。
+字体使用 Bahnschrift（DIN 风格，本机自带）+ Noto Sans SC 回退，数字与标识符走等宽；图标是自绘的 1.5px 线性图标集，不用 emoji。
 
 ---
 
@@ -310,35 +321,102 @@ verifier 是可注入的（任何实现 `async verify(token) -> {"tenant_id"}` �
 
 ## 前端
 
-`web/` 是 React 18 + Vite + TS + Tailwind 应用（`features/chat`、`features/tickets`、`features/settings`，`api/` 里有 SSE 客户端、HMAC 生成、mock 与适配器）。
+`web/` 是 React 18 + Vite + TS + Tailwind 应用。视觉世界是**石墨控制台**：石墨底、1px 发丝线分栏、
+单一强调色，语义色只表达状态。完整定义见 [`DESIGN.md`](DESIGN.md)。
+
+> 以下截图取自本地 `dev` 租户，工单与问答均为测试数据。
+
+![对话页：回答下方的证据条（来源、置信度、转人工交接）](docs/images/console-chat-answer.png)
+
+### 设计系统的几条硬约束
+
+改前端时请守住这几条，否则会破坏一致性：
+
+- **颜色只走令牌**。`web/src/index.css` 里的 `--ground / --panel / --raised / --seam / --ink / --ink-2 / --ink-3 / --accent / --live / --hold / --stop`，两套主题（`:root` 暗色、`[data-theme="light"]` 亮色）必须同时成立。不要写死的十六进制。
+- **强调色 `--accent` 只用于主操作、当前导航项、焦点环**，同一屏不超过三处。语义色（live / hold / stop）只表达状态，不做装饰。
+- **层级靠发丝线 + 一档明度差**，不叠加阴影；面板圆角 8–12px，不嵌套卡片。
+- **图标用 `web/src/components/icons.tsx`**，统一 24 网格 / 1.5px 描边。不要引入 emoji 或临时 SVG。
+- **文字颜色**：正文 `--ink`，次要 `--ink-2`，元数据 `--ink-3`。三档已按对比度校准，不要自造灰色。
+- **动效只有一条曲线** `cubic-bezier(0.2, 0.8, 0.2, 1)`，时长 120 / 220 / 360ms；必须尊重 `prefers-reduced-motion` 与设置里的「减少动态效果」开关。
+
+### 三个视图
+
+| 路由 | 页面 | 关键结构 |
+| --- | --- | --- |
+| `#chat` | 对话 | 单列可读流；每条回答下有「证据条」——来源 chip、置信度刻度、转人工交接单同一水平带 |
+| `#tickets` | 工单 | 账本式列表：固定列头、每行左侧 2px 状态轨；详情面板是四段式进度尺 + 流转时间线 |
+| `#kb` | 知识库 | 两列工作台：入库 + 文档账本 ／ 混合检索；下架需二次确认 |
+
+桌面是 220px 导航轨，移动端是顶栏 + 底部 Tab；切换视图时当前项由 2px 强调竖条滑动，内容区沿 1px 发丝线揭开。
+
+**工单：账本 + 详情**
+
+![工单账本：固定列头、逐行状态轨、右端状态对齐](docs/images/console-tickets.png)
+
+![工单详情：四段式进度尺与流转时间线](docs/images/console-ticket-detail.png)
+
+**知识库：两列工作台**
+
+![知识库：入库与文档账本在左，混合检索在右](docs/images/console-kb.png)
+
+浅色主题是同一套令牌的翻转，不是另做一套界面：
+
+![知识库页的浅色主题](docs/images/console-kb-light.png)
+
+**移动端**：导航收进底部 Tab，列表与输入区按 390px 重排。
+
+<p>
+  <img src="docs/images/console-chat-mobile.png" alt="移动端对话页" width="300" />
+  <img src="docs/images/console-tickets-mobile.png" alt="移动端工单页" width="300" />
+</p>
+
+### 开发
 
 ```bash
 cd web
 npm install
-npm run dev      # 本地开发（vite，默认代理到后端）
-npm run build    # 产物写到 web/dist
-npm run typecheck
-npm test         # vitest
+npm run dev        # Vite 开发服务，默认代理到 127.0.0.1:8000
+npm run build      # 产物写到 web/dist
+npm run typecheck  # tsc --noEmit
+npm test           # vitest
+```
+
+后端端口不是 8000 时，用环境变量覆盖代理目标（[`web/vite.config.ts`](web/vite.config.ts)）：
+
+```bash
+# PowerShell
+$env:BACKEND_PORT="8123"; npm run dev
 ```
 
 后端启动时会探测 `WEB_DIST_DIR`（缺省 `web/dist`），存在则以 `StaticFiles` 挂载在 `/`。静态托管**必须最后注册**（在 `/health` 等 API 路由之后），这样 `StaticFiles` 只兜底未匹配的 GET，绝不拦截接口。没构建前端时只是「API 照常、静态 404」，不影响服务。
 
-### 知识库控制面板（`#kb`）
+**改了 `web/src` 一定要重新 `npm run build`**，否则后端托管的还是旧产物——这是最容易踩的坑，会出现「代码改了但页面没变」。
 
-顶栏「知识库」Tab 是纯知识库运营界面：多格式文件上传（本地/云端目标可选）、文档列表与下架、
-三层混合检索（语义向量 ∥ 直觉小模型 ∥ 大模型提示词优化）。后端路由统一在 `/admin/knowledge/*`。
+### 连接真实后端
+
+前端默认是 **Mock 模式**（纯本地数据，不发请求）。连真实后端需要两步：
+
+1. 设置里把「后端模式」切到 **Live**；
+2. 粘贴后端 `AUTH_SECRET` 并点「签发」，前端会用 WebCrypto 生成合法 HMAC 凭证。
+
+本地跑完整控制台：
 
 ```bash
-# 本地跑控制面板需要：鉴权密钥 + 写操作闸门 + 已有前端产物
-ALLOW_LOCAL_ADMIN_OPS=true KB_STORE_TARGET=local \
-  uvicorn app.main:app --port 8000     # 打开 http://127.0.0.1:8000/#kb
+# 鉴权密钥 + 写操作闸门 + 已构建的前端产物
+ALLOW_LOCAL_ADMIN_OPS=true ALLOW_DEV_TOKEN=true uvicorn app.main:app --port 8000
+# 打开 http://127.0.0.1:8000/#kb
 ```
+
+### 知识库控制面板（`#kb`）
+
+两列工作台。左列入库（本地/云端目标可选，支持 txt md csv json html xlsx pdf）与文档账本（带列头的表格，
+可多选下架）；右列三层混合检索（语义向量 ∥ 直觉小模型 ∥ 大模型提示词优化），命中结果标注各层来源与相关度。
+后端路由统一在 `/admin/knowledge/*`。
 
 注意两点：
 
-- 写操作（上传/下架）受 `ALLOW_LOCAL_ADMIN_OPS` 保护，与 `scripts/*` 一致，生产可关。
-- 没配 `EMBEDDING_*` 时仍可入库与检索：走关键词/直觉层，向量层自动跳过；
-  配了 Qdrant 且没 embedding 才会明确报 `503`。
+- 写操作（上传/下架）受 `ALLOW_LOCAL_ADMIN_OPS` 保护，与 `scripts/*` 一致，生产可关。下架是破坏性操作，界面要求二次点击确认。
+- 没配 `EMBEDDING_*` 时仍可入库与检索：走关键词/直觉层，向量层自动跳过；配了 Qdrant 且没 embedding 才会明确报 `503`。
 
 细节见 [`docs/KNOWLEDGE_PANEL.md`](docs/KNOWLEDGE_PANEL.md)。
 
@@ -396,3 +474,23 @@ pytest tests/test_multitenant_auth.py   # 多租户鉴验收（401/403/A 读不�
 - `QDRANT_DISTANCE` 只可 `cosine`，配错 startup 即报错。
 - 换 embedding 模型会改变向量维度，必须同步 `QDRANT_VECTOR_SIZE` 并重建 collection。
 - `.env` 含密钥，入库前用 `python -m scripts.secret_scan` 自查；`.env` 本身不要提交。
+
+---
+
+## 版本记录
+
+版本说明与提交哈希见 [`CHANGELOG.md`](CHANGELOG.md)，其中「版本哈希台账」一节记录了三件事：
+
+- **删除**：曾误入库的 `eval/badcase.jsonl`（真实工单号与用户问题原文）、`web/qa/screenshots/`、调试日志与一次性探针，已从全部历史剔除并加入 `.gitignore`。
+- **整改**：当前仓库 `b381ac4` 起的完整提交序列。
+- **分离**：`boss` 外层仓库解除对 SupportPilot 的子模块指针（`2e6474b3`）。
+
+当前标注版本：`v0.3.0`（石墨控制台前端重做）。查看：
+
+```bash
+git show v0.3.0          # 完整版本说明
+git log --oneline        # 提交序列
+```
+
+**提交前自查**：`python -m scripts.secret_scan`（扫凭据）、`npx tsc --noEmit`（前端类型）、
+`python -B -m pytest tests -q`（后端回归）。确认 `git status` 里没有 `eval/badcase.jsonl`、`web/qa/screenshots/` 这类运行态文件。
