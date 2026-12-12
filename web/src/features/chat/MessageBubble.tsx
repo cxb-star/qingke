@@ -1,16 +1,20 @@
-// 职责：消息气泡。用户右对齐主色底 / AI 左对齐 surface 底。
-// 收尾编排（done 帧后）：来源 chip → 置信度环 + count-up → 低置信"转人工"建议 → need_human 卡片，按 stagger 依次入场。
-// 入场动画用 useMountSequence 统一驱动（挂载后下一帧置 active=true），避免 motion 组件被反复重渲染卡死在 initial。
+// 消息：坐席（用户）右侧是一条窄边标记的块；助手（AI）左侧是一块面板，回答正文靠左对齐的可读列，
+// 收尾附一张「证据条」——来源、置信度、兜底入口在同一个水平带上，让出处和答案同等显眼。
 import { motion } from "framer-motion";
-import { useEffect, useRef, useState } from "react";
-import { Ring } from "../../components/ui/Ring";
-import { springs, isReducedMotion } from "../../motion/tokens";
+import { useEffect, useState } from "react";
+import { isReducedMotion, durations, easing } from "../../motion/tokens";
 import type { ChatMessage } from "./chatStore";
 import { HumanCard } from "./HumanCard";
-import { Button } from "../../components/ui/Button";
+import { IconChevronRight, IconLayers } from "../../components/icons";
 
-/** 挂载后下一帧置 active，确保 motion 的 initial→animate 必然重放（避免 StrictMode/重渲染吞掉入场） */
-function useArm() {
+export interface MessageBubbleProps {
+  msg: ChatMessage;
+  onRetry: (id: string) => void;
+  onOpenTicket?: (no: string) => void;
+}
+
+/** 挂载后下一帧再显示，保证入场动画一定播放（避免 StrictMode 重渲染吞掉初始帧）。 */
+function useArmed() {
   const [armed, setArmed] = useState(false);
   useEffect(() => {
     const id = requestAnimationFrame(() => setArmed(true));
@@ -19,108 +23,103 @@ function useArm() {
   return armed;
 }
 
-export interface MessageBubbleProps {
-  msg: ChatMessage;
-  onRetry: (id: string) => void;
-  /** 点击"查看工单"跳工单页（共享元素转场） */
-  onOpenTicket?: (no: string) => void;
-}
-
-function ThinkingDots() {
+function Thinking() {
   return (
-    <span className="inline-flex items-center gap-1 px-1 py-1" aria-label="思考中">
+    <span className="inline-flex items-center gap-1 py-1" aria-label="正在思考">
       {[0, 1, 2].map((i) => (
         <motion.span
           key={i}
-          className="inline-block h-1.5 w-1.5 rounded-full bg-[var(--text-2)]"
-          animate={{ opacity: [0.3, 1, 0.3] }}
-          transition={{ duration: 1.2, repeat: Infinity, delay: i * 0.2 }}
+          className="block h-1 w-1 rounded-full bg-[var(--ink-3)]"
+          animate={{ opacity: [0.25, 1, 0.25] }}
+          transition={{ duration: 1.1, repeat: Infinity, delay: i * 0.18 }}
         />
       ))}
     </span>
   );
 }
 
-function BreathingCursor() {
+function Caret() {
   return (
     <motion.span
-      className="inline-block h-4 w-0.5 bg-[var(--c-primary)] align-middle"
-      animate={{ opacity: [0.4, 1] }}
-      transition={{ duration: 0.9, repeat: Infinity, repeatType: "mirror" }}
+      className="ml-0.5 inline-block h-[1.05em] w-[2px] translate-y-[0.15em] bg-[var(--accent)]"
+      animate={{ opacity: [1, 0.15] }}
+      transition={{ duration: 0.85, repeat: Infinity, repeatType: "reverse" }}
       aria-hidden
     />
   );
 }
 
-function ClosingBlock({ meta, onHint, onOpenTicket }: { meta: NonNullable<ChatMessage["meta"]>; onHint: () => void; onOpenTicket?: (no: string) => void }) {
-  const reduced = isReducedMotion();
-  const armed = useArm();
-  const srcCount = meta.sources?.length ?? 0;
+/** 置信度：一条横向刻度而不是圆环——更像仪表，也更容易和文字并排。 */
+function ConfidenceGauge({ value }: { value: number }) {
+  const pct = Math.max(0, Math.min(1, value));
+  const level = pct >= 0.7 ? "live" : pct >= 0.4 ? "hold" : "stop";
+  const color = `var(--${level})`;
+  return (
+    <span className="inline-flex items-center gap-1.5" title={`置信度 ${Math.round(pct * 100)}%`}>
+      <span className="eyebrow">CONF</span>
+      <span className="relative block h-[3px] w-14 overflow-hidden rounded-full bg-[var(--seam)]">
+        {pct > 0 ? (
+          <motion.span
+            className="absolute inset-y-0 left-0 rounded-full"
+            style={{ background: color, minWidth: 2 }}
+            initial={{ width: 0 }}
+            animate={{ width: `${pct * 100}%` }}
+            transition={{ duration: durations.macro / 1000, ease: easing }}
+          />
+        ) : (
+          <span className="absolute inset-y-0 left-0 w-0.5 rounded-full" style={{ background: color }} aria-hidden />
+        )}
+      </span>
+      <span className="mono text-[11px] font-medium" style={{ color }}>{Math.round(pct * 100)}</span>
+    </span>
+  );
+}
 
-  const initial = reduced
-    ? { opacity: 0 }
-    : { opacity: 0, scale: 0.85, y: 4 };
-  const active = { opacity: 1, scale: 1, y: 0 };
+function EvidenceBar({ meta, onOpenTicket }: { meta: NonNullable<ChatMessage["meta"]>; onOpenTicket?: (no: string) => void }) {
+  const armed = useArmed();
+  const sources = meta.sources ?? [];
+  const hasConf = meta.confidence !== undefined;
+  if (!sources.length && !hasConf && !meta.need_human) return null;
 
   return (
-    <div>
-      {srcCount > 0 && (
-        <div className="mt-3 flex flex-wrap gap-1.5">
-          {meta.sources!.map((src, i) => (
-            <a
-              key={src}
-              href="#"
-              onClick={(e) => e.preventDefault()}
-              className="rounded-full bg-[var(--surface-2)] px-2.5 py-1 text-xs text-[var(--text-2)] hover:text-[var(--c-primary)]"
-              style={{
-                opacity: armed ? 1 : 0,
-                transform: armed ? "none" : "scale(0.85) translateY(4px)",
-                transition: reduced
-                  ? "opacity 120ms ease"
-                  : `opacity 220ms cubic-bezier(0.2,0.8,0.2,1) ${i * 50}ms, transform 220ms cubic-bezier(0.2,0.8,0.2,1) ${i * 50}ms`,
-              }}
+    <div
+      className="mt-3 border-t border-[var(--seam)] pt-2.5"
+      style={{
+        opacity: armed ? 1 : 0,
+        transition: `opacity ${durations.base}ms ${easing}`,
+      }}
+    >
+      {sources.length > 0 && (
+        <div className="mb-2 flex flex-wrap items-center gap-x-2 gap-y-1">
+          <span className="eyebrow inline-flex items-center gap-1">
+            <IconLayers size={11} />
+            来源
+          </span>
+          {sources.map((src, i) => (
+            <motion.span
+              key={`${src}-${i}`}
+              initial={{ opacity: 0 }}
+              animate={{ opacity: 1 }}
+              transition={{ delay: 0.06 * i, duration: durations.micro / 1000 }}
+              className="mono rounded-[3px] bg-[var(--raised)] px-1.5 py-0.5 text-[11px] text-[var(--ink-2)]"
             >
               {src}
-            </a>
+            </motion.span>
           ))}
         </div>
       )}
 
-      {(meta.confidence !== undefined || meta.need_human) && (
-        <div className="mt-3 flex items-start gap-3">
-          {meta.confidence !== undefined && (
-            <div
-              style={{
-                opacity: armed ? 1 : 0,
-                transform: armed ? "none" : "translateY(6px)",
-                transition: reduced
-                  ? "opacity 120ms ease"
-                  : `opacity 220ms cubic-bezier(0.2,0.8,0.2,1) ${srcCount * 50}ms, transform 220ms cubic-bezier(0.2,0.8,0.2,1) ${srcCount * 50}ms`,
-              }}
-            >
-              <Ring
-                pct={meta.confidence}
-                size={52}
-                strokeWidth={5}
-                showHintButton={meta.confidence < 0.6}
-                hintLabel="转人工"
-                onHintClick={onHint}
-              />
-            </div>
+      {hasConf && (
+        <div className="flex flex-wrap items-center gap-3">
+          <ConfidenceGauge value={meta.confidence!} />
+          {meta.confidence! < 0.6 && !meta.need_human && (
+            <span className="text-[11px] text-[var(--ink-3)]">置信度偏低，建议转人工</span>
           )}
-          {meta.need_human && (
-            <div
-              style={{
-                opacity: armed ? 1 : 0,
-                transform: armed ? "none" : "translateY(6px)",
-                transition: reduced
-                  ? "opacity 120ms ease"
-                  : "opacity 220ms cubic-bezier(0.2,0.8,0.2,1) 150ms, transform 220ms cubic-bezier(0.2,0.8,0.2,1) 150ms",
-              }}
-            >
-              <HumanCard ticketNo={meta.ticket_no ?? ""} onOpenTicket={onOpenTicket} />
-            </div>
-          )}
+        </div>
+      )}
+      {meta.need_human && (
+        <div className="mt-2">
+          <HumanCard ticketNo={meta.ticket_no ?? ""} onOpenTicket={onOpenTicket} />
         </div>
       )}
     </div>
@@ -136,47 +135,62 @@ export function MessageBubble({ msg, onRetry, onOpenTicket }: MessageBubbleProps
   const hasText = msg.text.length > 0;
   const reduced = isReducedMotion();
 
+  if (isUser) {
+    return (
+      <motion.div
+        layout
+        initial={reduced ? { opacity: 0 } : { opacity: 0, x: 10 }}
+        animate={{ opacity: 1, x: 0 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: durations.base / 1000, ease: easing }}
+        className="flex justify-end pl-10"
+      >
+        <div className="relative max-w-[72ch] rounded-[10px] border border-[var(--seam)] bg-[var(--raised)] py-2.5 pl-3 pr-3.5">
+          <span className="absolute left-0 top-2 bottom-2 w-[2px] rounded-full bg-[var(--seam-strong)]" aria-hidden />
+          <p className="whitespace-pre-wrap text-[14px] leading-[1.65] text-[var(--ink)]">{msg.text}</p>
+        </div>
+      </motion.div>
+    );
+  }
+
   return (
     <motion.div
       layout
-      initial={reduced ? { opacity: 0 } : { opacity: 0, y: 8 }}
+      initial={reduced ? { opacity: 0 } : { opacity: 0, y: 6 }}
       animate={{ opacity: 1, y: 0 }}
       exit={{ opacity: 0 }}
-      transition={{ type: "spring", ...springs.snappy }}
-      className={`flex ${isUser ? "justify-end" : "justify-start"} px-1`}
+      transition={{ duration: durations.base / 1000, ease: easing }}
+      className="pr-6"
     >
-      <div
-        className={`max-w-[78%] rounded-2xl px-4 py-3 text-[15px] leading-relaxed
-          ${isUser ? "rounded-br-md bg-[var(--c-primary)] text-white" : "rounded-bl-md bg-[var(--surface)] text-[var(--text)] shadow-[var(--shadow-1)]"}`}
-      >
-        {isUser ? (
-          <p className="whitespace-pre-wrap">{msg.text}</p>
-        ) : (
-          <>
-            <div className="relative">
-              {!hasText && streaming && <ThinkingDots />}
-              {(!hasText && (meta?.need_human || meta?.confidence !== undefined)) && (
-                <p className="whitespace-pre-wrap text-[var(--text-2)] text-sm">AI 未能直接给出答案，请查看下方转人工卡片</p>
-              )}
-              {hasText && (
-                <p className="whitespace-pre-wrap">
-                  {msg.text}
-                  {streaming && <BreathingCursor />}
-                </p>
-              )}
-            </div>
+      <div className="mb-1.5 flex items-center gap-1.5">
+        <span className="block h-1 w-1 rounded-[1px] bg-[var(--accent)]" aria-hidden />
+        <span className="eyebrow">AGENT</span>
+      </div>
+      <div className="max-w-[76ch] border-l border-[var(--seam)] pl-3.5">
+        {!hasText && streaming && <Thinking />}
+        {!hasText && !streaming && (meta?.need_human || meta?.confidence !== undefined) && (
+          <p className="text-[13px] text-[var(--ink-2)]">未能直接给出答案，已准备人工接手。</p>
+        )}
+        {hasText && (
+          <p className="whitespace-pre-wrap text-[14.5px] leading-[1.75] text-[var(--ink)]">
+            {msg.text}
+            {streaming && <Caret />}
+          </p>
+        )}
 
-            {!streaming && meta && (hasText || meta.need_human || meta.confidence !== undefined) && (
-              <ClosingBlock meta={meta} onHint={() => {}} onOpenTicket={onOpenTicket} />
-            )}
+        {!streaming && meta && hasText && <EvidenceBar meta={meta} onOpenTicket={onOpenTicket} />}
 
-            {(interrupted || failed) && (
-              <div className="mt-3 flex items-center gap-2 border-t border-[var(--border)] pt-3">
-                <span className="text-xs text-[var(--text-2)]">{interrupted ? "已中断" : "回答失败"}</span>
-                <Button variant="ghost" onClick={() => onRetry(msg.id)}>重试</Button>
-              </div>
-            )}
-          </>
+        {(interrupted || failed) && (
+          <div className="mt-2.5 flex items-center gap-2 border-t border-[var(--seam)] pt-2">
+            <span className="text-[11px]" style={{ color: "var(--stop)" }}>{interrupted ? "已中断" : "回答失败"}</span>
+            <button
+              type="button"
+              onClick={() => onRetry(msg.id)}
+              className="inline-flex items-center gap-0.5 text-[11px] text-[var(--ink-2)] underline decoration-[var(--seam-strong)] underline-offset-2 hover:text-[var(--ink)]"
+            >
+              重新发送 <IconChevronRight size={11} />
+            </button>
+          </div>
         )}
       </div>
     </motion.div>

@@ -15,6 +15,14 @@ export const TICKET_STATUS_LABELS: Record<TicketStatus, string> = {
   closed: "已关闭",
 };
 
+/** 工单状态 → 语义色变量。四态固定，不做自由配色。 */
+export const TICKET_STATUS_COLOR: Record<TicketStatus, string> = {
+  open: "var(--hold)",
+  dispatched: "var(--accent)",
+  resolved: "var(--live)",
+  closed: "var(--ink-3)",
+};
+
 /**
  * ASSUMPTION: 工单详情页 /mcp/health 返回 { status: "ok" | "slow" | "down" }。
  * 健康状态到 UI 语义色的映射集中在此。

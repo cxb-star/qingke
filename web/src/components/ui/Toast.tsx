@@ -1,8 +1,8 @@
-// 职责：Toast 系统。顶部弹簧滑入，堆叠时下方项缩小并后退。
-// store 用 Zustand。
-import { motion } from "framer-motion";
+// 通知：右下方一条方角条，左侧 2px 语义色条，堆叠时后面的退后变暗。
+import { motion, AnimatePresence } from "framer-motion";
 import { create } from "zustand";
-import { springs, isReducedMotion } from "../../motion/tokens";
+import { isReducedMotion, durations, easing } from "../../motion/tokens";
+import { IconClose } from "../icons";
 
 export type ToastVariant = "info" | "success" | "warn" | "error";
 
@@ -18,45 +18,47 @@ let nextId = 1;
 export const useToastStore = create<ToastStore>((set) => ({
   toasts: [],
   push: (text, variant = "info") =>
-    set((s) => ({ toasts: [...s.toasts, { id: nextId++, text, variant }].slice(-4) })),
+    set((s) => ({ toasts: [...s.toasts, { id: nextId++, text, variant }].slice(-3) })),
   dismiss: (id) => set((s) => ({ toasts: s.toasts.filter((t) => t.id !== id) })),
 }));
 
 const ACCENT: Record<ToastVariant, string> = {
-  info: "var(--c-primary)",
-  success: "var(--c-success)",
-  warn: "var(--c-warn)",
-  error: "var(--c-danger)",
+  info: "var(--accent)",
+  success: "var(--live)",
+  warn: "var(--hold)",
+  error: "var(--stop)",
 };
 
 export function Toaster() {
   const toasts = useToastStore((s) => s.toasts);
   const dismiss = useToastStore((s) => s.dismiss);
   const reduced = isReducedMotion();
-  if (typeof document === "undefined") return null;
   return (
-    <div className="pointer-events-none fixed right-4 top-4 z-[999] flex flex-col gap-2">
-      {toasts.map((t, i) => (
-        <motion.div
-          key={t.id}
-          initial={{ opacity: 0, x: reduced ? 0 : -16 }}
-          animate={{ opacity: 1, x: 0, scale: 1 - i * 0.08, transition: { type: "spring", ...springs.snappy } }}
-          style={{ zIndex: 100 - i, filter: `brightness(${1 - i * 0.05})` }}
-          className="pointer-events-auto flex w-72 items-center gap-3 rounded-xl bg-[var(--surface)] px-4 py-3
-            shadow-[var(--shadow-2)] ring-1 ring-[var(--border)] cursor-grab active:cursor-grabbing select-none"
-        >
-          <span className="h-2 w-2 shrink-0 rounded-full" style={{ background: ACCENT[t.variant] }} />
-          <span className="text-sm text-[var(--text)]">{t.text}</span>
-          <button
-            type="button"
-            className="ml-auto text-xs text-[var(--text-2)] hover:text-[var(--text)]"
-            onClick={() => dismiss(t.id)}
-            aria-label="关闭通知"
+    <div className="pointer-events-none fixed bottom-20 right-3 z-[999] flex flex-col items-end gap-1.5 md:bottom-4 md:right-4">
+      <AnimatePresence initial={false}>
+        {toasts.map((t) => (
+          <motion.div
+            key={t.id}
+            initial={reduced ? { opacity: 0 } : { opacity: 0, x: 12 }}
+            animate={{ opacity: 1, x: 0 }}
+            exit={reduced ? { opacity: 0 } : { opacity: 0, x: 12 }}
+            transition={{ duration: durations.base / 1000, ease: easing }}
+            className="pointer-events-auto flex max-w-[340px] items-center gap-2.5 rounded-[7px] border border-[var(--seam)] bg-[var(--panel)] py-2 pl-2.5 pr-2 shadow-[var(--shadow-2)]"
+            role="status"
           >
-            ✕
-          </button>
-        </motion.div>
-      ))}
+            <span className="h-4 w-[2px] shrink-0 rounded-full" style={{ background: ACCENT[t.variant] }} aria-hidden />
+            <span className="text-[12px] leading-snug text-[var(--ink)]">{t.text}</span>
+            <button
+              type="button"
+              className="ml-1 shrink-0 text-[var(--ink-3)] hover:text-[var(--ink-2)]"
+              onClick={() => dismiss(t.id)}
+              aria-label="关闭通知"
+            >
+              <IconClose size={11} />
+            </button>
+          </motion.div>
+        ))}
+      </AnimatePresence>
     </div>
   );
 }

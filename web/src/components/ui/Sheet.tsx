@@ -79,10 +79,10 @@ export function Sheet({ open, onClose, title, children, dragDismissThresholdPct 
             tabIndex={-1}
             className={`absolute ${
               mobile
-                ? "inset-x-0 bottom-0 rounded-t-3xl"
-                : "inset-0 m-auto w-[560px] max-w-[92vw] rounded-3xl"
-            } bg-[var(--surface)] shadow-[var(--shadow-2)]
-              max-h-[70vh] overflow-y-auto p-6 focus:outline-none`}
+                ? "inset-x-0 bottom-0 rounded-t-[12px]"
+                : "inset-0 m-auto w-[600px] max-w-[92vw] rounded-[12px]"
+            } border border-[var(--seam)] bg-[var(--panel)] shadow-[var(--shadow-2)]
+              max-h-[76vh] overflow-y-auto p-5 focus:outline-none`}
             style={{ y }}
             drag={mobile ? "y" : false}
             dragListener={false}
@@ -120,16 +120,16 @@ export function Sheet({ open, onClose, title, children, dragDismissThresholdPct 
                 className="flex-1 cursor-grab"
                 style={{ touchAction: "none" }}
               >
-                <h2 className="text-lg font-semibold text-[var(--text)]">{title}</h2>
+                <h2 className="text-[14px] font-semibold tracking-[0.01em] text-[var(--ink)]">{title}</h2>
               </div>
               <motion.button
                 type="button"
                 onClick={onClose}
-                className="rounded-full p-2 text-[var(--text-2)] hover:bg-[var(--surface-2)]"
-                whileTap={{ scale: 0.9, transition: { type: "spring", ...springs.snappy } }}
+                className="flex h-7 w-7 items-center justify-center rounded-[6px] text-[var(--ink-3)] transition-colors hover:bg-[var(--raised)] hover:text-[var(--ink-2)]"
+                whileTap={{ scale: 0.94 }}
                 aria-label="关闭"
               >
-                <svg width="16" height="16" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="round">
+                <svg width="14" height="14" viewBox="0 0 16 16" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinecap="round">
                   <path d="M4 4l8 8M12 4l-8 8" />
                 </svg>
               </motion.button>

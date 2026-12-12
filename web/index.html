@@ -4,6 +4,12 @@
     <meta charset="UTF-8" />
     <meta name="viewport" content="width=device-width, initial-scale=1.0" />
     <title>倾客 · 客服 Agent</title>
+    <meta name="theme-color" content="#0B0D10" />
+    <style>
+      /* 首屏防止主题闪白：在 JS 之前按持久化的主题定底色 */
+      html { background: #0b0d10; }
+      html[data-theme="light"] { background: #f4f5f7; }
+    </style>
   </head>
   <body>
     <div id="root"></div>

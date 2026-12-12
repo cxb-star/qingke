@@ -1,40 +1,41 @@
-// 职责：知识库控制面板。三大区块——上传区（多格式 + 本地/云端目标选择）、
-// 文档列表（下架/删除）、混合检索（语义 ∥ 直觉小模型 ∥ LLM 提示词优化）结果展示。
-// live 模式走真实 /kb/* 端点；mock 模式无后端时提示切换到 live（面板强依赖真实数据）。
+// 知识库控制台：左侧「入库 + 文档账本」，右侧「混合检索」。
+// 入库是拖放区 + 目标选择；文档账本是带列头的表格（等宽 id、版本、状态）；检索结果按层标注来源。
+// 破坏性操作（下架）与常用操作之间留出空前，且需要二次点击确认。
 import { useCallback, useEffect, useRef, useState } from "react";
 import { motion } from "framer-motion";
 import { GlobalShell } from "../../components/GlobalShell";
 import { toast } from "../../components/ui/Toast";
 import { kbClient } from "../chat/client";
 import { useSettings } from "../settings/settingsStore";
-import { isReducedMotion } from "../../motion/tokens";
+import { isReducedMotion, durations, easing } from "../../motion/tokens";
 import type { KbDoc, KbSearchHit, KbStoreTarget } from "../../api/types";
+import { IconUpload, IconSearch, IconRefresh, IconFile, IconTrash, IconCheck, IconClose } from "../../components/icons";
 
 const ACCEPT = ".txt,.md,.csv,.tsv,.json,.html,.htm,.xlsx,.pdf";
-
 const TIER_LABELS: Record<string, string> = {
-  semantic: "语义向量",
-  intuition: "直觉小模型",
-  llm_opt: "提示词优化",
+  semantic: "语义",
+  intuition: "直觉",
+  llm_opt: "提示词",
 };
 
 export function KnowledgePage() {
   const backendMode = useSettings((s) => s.backendMode);
+  const live = backendMode === "live";
+  const reduced = isReducedMotion();
 
-  // 上传
   const [files, setFiles] = useState<File[]>([]);
   const [storeTarget, setStoreTarget] = useState<KbStoreTarget>("local");
   const [uploading, setUploading] = useState(false);
   const [uploadResult, setUploadResult] = useState<{ accepted: string[]; rejected: { file: string; reason: string }[] } | null>(null);
+  const [dragging, setDragging] = useState(false);
   const fileInputRef = useRef<HTMLInputElement>(null);
 
-  // 列表
   const [docs, setDocs] = useState<KbDoc[]>([]);
   const [listTarget, setListTarget] = useState("");
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
+  const [confirmArchive, setConfirmArchive] = useState(false);
 
-  // 检索
   const [query, setQuery] = useState("");
   const [useLlmOpt, setUseLlmOpt] = useState(true);
   const [searching, setSearching] = useState(false);
@@ -45,50 +46,49 @@ export function KnowledgePage() {
   const [searchDone, setSearchDone] = useState(false);
 
   const refresh = useCallback(async () => {
+    if (!live) return;
     setLoadingDocs(true);
     try {
       const r = await kbClient.list();
       setDocs(r.docs);
       setListTarget(r.store_target);
     } catch (e) {
-      toast(`加载知识库列表失败：${e instanceof Error ? e.message : String(e)}`, "error");
+      toast(`加载文档失败：${e instanceof Error ? e.message : String(e)}`, "error");
     } finally {
       setLoadingDocs(false);
     }
-  }, []);
+  }, [live]);
 
-  // 控制面板依赖真实后端数据，mock 模式下不自动拉取，避免无意义的失败提示
-  useEffect(() => {
-    if (backendMode === "live") void refresh();
-  }, [refresh, backendMode]);
+  useEffect(() => { if (live) void refresh(); }, [refresh, live]);
 
-  const onFiles = (list: FileList | null) => {
+  const addFiles = (list: FileList | null) => {
     if (!list) return;
     setFiles(Array.from(list));
     setUploadResult(null);
   };
 
   const doUpload = async () => {
-    if (files.length === 0) return;
+    if (!files.length) return;
     setUploading(true);
     try {
       const r = await kbClient.upload(files, storeTarget);
       setUploadResult({
-        accepted: r.accepted.map((a) => `${a.file} → ${a.doc_id}（${a.chunks} 块）`),
+        accepted: r.accepted.map((a) => `${a.file} · ${a.chunks} 块`),
         rejected: r.rejected,
       });
-      toast(`上传完成：${r.accepted.length} 成功 / ${r.rejected.length} 失败`, r.rejected.length ? "warn" : "success");
+      toast(`入库完成：${r.accepted.length} 成功 / ${r.rejected.length} 失败`, r.rejected.length ? "warn" : "success");
       setFiles([]);
       if (fileInputRef.current) fileInputRef.current.value = "";
       await refresh();
     } catch (e) {
-      toast(`上传失败：${e instanceof Error ? e.message : String(e)}`, "error");
+      toast(`入库失败：${e instanceof Error ? e.message : String(e)}`, "error");
     } finally {
       setUploading(false);
     }
   };
 
   const toggleDoc = (id: string) => {
+    setConfirmArchive(false);
     setSelected((prev) => {
       const next = new Set(prev);
       if (next.has(id)) next.delete(id); else next.add(id);
@@ -96,13 +96,15 @@ export function KnowledgePage() {
     });
   };
 
-  const doDelete = async () => {
+  const doArchive = async () => {
     const ids = Array.from(selected);
-    if (ids.length === 0) return;
+    if (!ids.length) return;
+    if (!confirmArchive) { setConfirmArchive(true); return; }
     try {
       const r = await kbClient.remove(ids);
-      toast(`已下架 ${r.archived} 篇文档`, "success");
+      toast(`已下架 ${r.archived} 篇`, "success");
       setSelected(new Set());
+      setConfirmArchive(false);
       await refresh();
     } catch (e) {
       toast(`下架失败：${e instanceof Error ? e.message : String(e)}`, "error");
@@ -110,7 +112,7 @@ export function KnowledgePage() {
   };
 
   const doSearch = async () => {
-    if (!query.trim()) return;
+    if (!query.trim() || !live) return;
     setSearching(true);
     setSearchDone(false);
     try {
@@ -127,188 +129,295 @@ export function KnowledgePage() {
     }
   };
 
-  const reduced = isReducedMotion();
+  const activeCount = docs.filter((d) => !d.archived).length;
+  const archivedCount = docs.length - activeCount;
 
   return (
     <GlobalShell
-      title="倾客 · 知识库管理"
+      title="知识库"
       activeTab="kb"
-      onTab={(t) => { location.hash = "#" + t; }}
+      onTab={(t) => { location.hash = `#${t}`; }}
+      footerNote={`${activeCount} 篇在库 · ${archivedCount} 篇已下架 · ${listTarget || "—"}`}
+      headerAction={
+        <button
+          type="button"
+          onClick={() => void refresh()}
+          disabled={!live || loadingDocs}
+          className="inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--seam)] px-2 text-[11px] text-[var(--ink-2)] transition-colors hover:border-[var(--seam-strong)] hover:text-[var(--ink)] disabled:opacity-50"
+        >
+          <IconRefresh size={12} /> 刷新
+        </button>
+      }
     >
-      <div className="h-full overflow-y-auto bg-[var(--bg)]">
-        <div className="mx-auto max-w-3xl space-y-5 p-4 pb-24 md:pb-6">
-          {backendMode !== "live" && (
-            <div className="flex items-center justify-between gap-3 rounded-lg border border-amber-500/40 bg-amber-500/10 p-3 text-xs text-[var(--text)]">
-              <span>控制面板需要真实后端。当前是 mock 演示模式。</span>
+      <div className="h-full overflow-y-auto">
+        <div className="mx-auto w-full max-w-[1180px] px-4 pb-[88px] pt-4 md:px-6 md:pb-6">
+          {!live && (
+            <div className="mb-4 flex flex-wrap items-center gap-3 rounded-[8px] border border-[var(--seam)] bg-[var(--raised)] px-3 py-2.5">
+              <span className="block h-1.5 w-1.5 rounded-[1px]" style={{ background: "var(--hold)" }} aria-hidden />
+              <span className="text-[12px] text-[var(--ink-2)]">控制台需要连接真实后端，当前是演示模式。</span>
               <button
                 type="button"
                 onClick={() => useSettings.getState().setBackendMode("live")}
-                className="shrink-0 rounded-md bg-[var(--c-primary)] px-2.5 py-1 font-semibold text-white"
+                className="ml-auto h-6 rounded-[4px] border border-[var(--seam-strong)] px-2 text-[11px] text-[var(--ink)] hover:bg-[var(--panel)]"
               >
-                切换到 live
+                切换到 Live
               </button>
             </div>
           )}
 
-          {/* 上传区 */}
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <h2 className="mb-3 text-sm font-semibold text-[var(--text)]">上传文档</h2>
-            <div className="mb-3 flex flex-wrap gap-2 text-xs">
-              {(["local", "s3"] as KbStoreTarget[]).map((t) => (
-                <button
-                  key={t}
-                  type="button"
-                  onClick={() => setStoreTarget(t)}
-                  className={`rounded-full px-3 py-1 font-medium ring-1 transition-colors
-                    ${storeTarget === t
-                      ? "bg-[var(--c-primary)] text-white ring-transparent"
-                      : "text-[var(--text-2)] ring-[var(--border)] hover:bg-[var(--surface-2)]"}`}
-                >
-                  {t === "local" ? "本地存储" : "云端数据库"}
-                </button>
-              ))}
-            </div>
-            <button
-              type="button"
-              onClick={() => fileInputRef.current?.click()}
-              className="w-full rounded-lg border border-dashed border-[var(--border)] bg-[var(--surface-2)] p-6 text-center text-xs text-[var(--text-2)] transition-colors hover:border-[var(--c-primary)]"
-            >
-              <div className="mb-1 text-lg">📄</div>
-              点击选择文件（可多选）
-              <div className="mt-1 text-[10px] opacity-70">支持 .txt .md .csv .json .html .xlsx .pdf</div>
-            </button>
-            <input ref={fileInputRef} type="file" accept={ACCEPT} multiple className="hidden" onChange={(e) => onFiles(e.target.files)} />
-            {files.length > 0 && (
-              <ul className="mt-2 max-h-24 space-y-1 overflow-y-auto text-xs text-[var(--text-2)]">
-                {files.map((f, i) => (
-                  <li key={i} className="truncate">· {f.name}（{(f.size / 1024).toFixed(1)} KB）</li>
-                ))}
-              </ul>
-            )}
-            <button
-              type="button"
-              disabled={files.length === 0 || uploading || backendMode !== "live"}
-              onClick={() => void doUpload()}
-              className="mt-3 w-full rounded-lg bg-[var(--c-primary)] py-2 text-xs font-semibold text-white
-                transition-opacity disabled:opacity-40"
-            >
-              {uploading ? "入库中…" : `上传并入库（${files.length} 个文件）`}
-            </button>
-            {uploadResult && (
-              <div className="mt-3 space-y-1 text-xs">
-                {uploadResult.accepted.map((a, i) => (
-                  <p key={i} className="text-emerald-600">✓ {a}</p>
-                ))}
-                {uploadResult.rejected.map((r, i) => (
-                  <p key={i} className="text-rose-600">✗ {r.file}：{r.reason}</p>
-                ))}
-              </div>
-            )}
-          </section>
+          <div className="grid gap-4 lg:grid-cols-[minmax(0,1fr)_minmax(0,1.05fr)]">
+            {/* ── 左列：入库 + 文档账本 ── */}
+            <div className="space-y-4">
+              <section className="rounded-[10px] border border-[var(--seam)] bg-[var(--panel)]">
+                <header className="flex items-center gap-2 border-b border-[var(--seam)] px-4 py-2.5">
+                  <span className="eyebrow">入库</span>
+                  <span className="ml-auto flex items-center gap-1">
+                    {(["local", "s3"] as KbStoreTarget[]).map((t) => (
+                      <button
+                        key={t}
+                        type="button"
+                        onClick={() => setStoreTarget(t)}
+                        className={`h-6 rounded-[4px] px-2 text-[11px] transition-colors
+                          ${storeTarget === t ? "bg-[var(--raised)] text-[var(--ink)]" : "text-[var(--ink-3)] hover:text-[var(--ink-2)]"}`}
+                      >
+                        {t === "local" ? "本地" : "云端"}
+                      </button>
+                    ))}
+                  </span>
+                </header>
 
-          {/* 文档列表 */}
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <div className="mb-3 flex items-center justify-between">
-              <h2 className="text-sm font-semibold text-[var(--text)]">知识库文档</h2>
-              <div className="flex items-center gap-2 text-[10px] text-[var(--text-2)]">
-                <span>存储：{listTarget || "-"}</span>
-                <button type="button" onClick={() => void refresh()} className="rounded px-1.5 py-0.5 ring-1 ring-[var(--border)] hover:bg-[var(--surface-2)]">
-                  刷新
-                </button>
-              </div>
-            </div>
-            {loadingDocs ? (
-              <p className="text-xs text-[var(--text-2)]">加载中…</p>
-            ) : docs.length === 0 ? (
-              <p className="text-xs text-[var(--text-2)]">暂无文档，先上传一篇。</p>
-            ) : (
-              <>
-                <ul className="max-h-40 space-y-1 overflow-y-auto">
-                  {docs.map((d) => (
-                    <li key={d.doc_id}>
-                      <label className="flex cursor-pointer items-center gap-2 rounded px-2 py-1.5 text-xs hover:bg-[var(--surface-2)]">
-                        <input
-                          type="checkbox"
-                          checked={selected.has(d.doc_id)}
-                          onChange={() => toggleDoc(d.doc_id)}
-                          className="accent-[var(--c-primary)]"
-                        />
-                        <span className="font-mono text-[10px] text-[var(--text-2)]">{d.doc_id}</span>
-                        <span className="ml-auto text-[10px] text-[var(--text-2)]">
-                          {d.archived ? "已下架 · " : ""}{(d.length ?? d.chars ?? 0)} 字 · v{d.content_version}
-                        </span>
-                      </label>
-                    </li>
-                  ))}
-                </ul>
-                <button
-                  type="button"
-                  disabled={selected.size === 0}
-                  onClick={() => void doDelete()}
-                  className="mt-2 rounded-lg bg-rose-600 px-3 py-1.5 text-xs font-semibold text-white transition-opacity disabled:opacity-40"
-                >
-                  下架选中（{selected.size}）
-                </button>
-              </>
-            )}
-          </section>
-
-          {/* 混合检索 */}
-          <section className="rounded-xl border border-[var(--border)] bg-[var(--surface)] p-4">
-            <h2 className="mb-3 text-sm font-semibold text-[var(--text)]">混合检索</h2>
-            <div className="flex gap-2">
-              <input
-                value={query}
-                onChange={(e) => setQuery(e.target.value)}
-                onKeyDown={(e) => { if (e.key === "Enter") void doSearch(); }}
-                placeholder="输入问题，如：退款多久到账"
-                className="flex-1 rounded-lg border border-[var(--border)] bg-[var(--surface-2)] px-3 py-2 text-xs text-[var(--text)] outline-none focus:border-[var(--c-primary)]"
-              />
-              <button
-                type="button"
-                disabled={searching || !query.trim() || backendMode !== "live"}
-                onClick={() => void doSearch()}
-                className="rounded-lg bg-[var(--c-primary)] px-4 text-xs font-semibold text-white transition-opacity disabled:opacity-40"
-              >
-                {searching ? "检索中…" : "检索"}
-              </button>
-            </div>
-            <label className="mt-2 flex items-center gap-2 text-xs text-[var(--text-2)]">
-              <input type="checkbox" checked={useLlmOpt} onChange={(e) => setUseLlmOpt(e.target.checked)} className="accent-[var(--c-primary)]" />
-              启用 LLM 提示词优化（改写检索词）
-            </label>
-
-            {searchDone && (
-              <div className="mt-3 space-y-2">
-                <p className="text-[10px] text-[var(--text-2)]">
-                  使用层：{tiersUsed.length ? tiersUsed.map((t) => TIER_LABELS[t] ?? t).join(" + ") : "无命中"}
-                  {llmApplied && optimizedQuery ? ` · 提示词已改写为「${optimizedQuery}」` : ""}
-                </p>
-                {hits.length === 0 && <p className="text-xs text-[var(--text-2)]">没有合适数据，试试换个问法或启用提示词优化。</p>}
-                {hits.map((h, i) => (
-                  <motion.div
-                    key={h.doc_id + i}
-                    initial={reduced ? false : { opacity: 0, y: 6 }}
-                    animate={{ opacity: 1, y: 0 }}
-                    className="rounded-lg border border-[var(--border)] bg-[var(--surface-2)] p-3"
+                <div className="p-4">
+                  <button
+                    type="button"
+                    onClick={() => fileInputRef.current?.click()}
+                    onDragOver={(e) => { e.preventDefault(); setDragging(true); }}
+                    onDragLeave={() => setDragging(false)}
+                    onDrop={(e) => { e.preventDefault(); setDragging(false); addFiles(e.dataTransfer.files); }}
+                    disabled={!live}
+                    className={`flex w-full flex-col items-center justify-center gap-2 rounded-[8px] border border-dashed px-4 py-7
+                      transition-colors disabled:cursor-not-allowed disabled:opacity-60
+                      ${dragging ? "border-[var(--accent)] bg-[var(--raised)]" : "border-[var(--seam-strong)] hover:border-[var(--ink-3)]"}`}
                   >
-                    <div className="mb-1 flex items-center justify-between text-[10px]">
-                      <span className="font-mono text-[var(--text-2)]">{h.doc_id}</span>
-                      <span className="flex items-center gap-1">
-                        <span className="text-[var(--c-primary)] font-semibold">{Math.round(h.score * 100)}%</span>
-                        {h.via.map((v) => (
-                          <span key={v} className="rounded bg-[var(--surface)] px-1.5 py-0.5 text-[var(--text-2)] ring-1 ring-[var(--border)]">
-                            {TIER_LABELS[v] ?? v}
-                          </span>
+                    <IconUpload size={18} className="text-[var(--ink-3)]" />
+                    <span className="text-[12.5px] text-[var(--ink-2)]">拖入文件，或点击选择（可多选）</span>
+                    <span className="mono text-[10.5px] text-[var(--ink-3)]">txt md csv json html xlsx pdf</span>
+                  </button>
+                  <input ref={fileInputRef} type="file" accept={ACCEPT} multiple className="hidden" onChange={(e) => addFiles(e.target.files)} />
+
+                  {files.length > 0 && (
+                    <div className="mt-3 border-t border-[var(--seam)] pt-2.5">
+                      <ul className="max-h-28 space-y-1 overflow-y-auto">
+                        {files.map((f, i) => (
+                          <li key={i} className="flex items-center gap-2 text-[11.5px] text-[var(--ink-2)]">
+                            <IconFile size={12} className="shrink-0 text-[var(--ink-3)]" />
+                            <span className="truncate">{f.name}</span>
+                            <span className="mono ml-auto shrink-0 text-[10px] text-[var(--ink-3)]">{(f.size / 1024).toFixed(0)} KB</span>
+                          </li>
                         ))}
-                      </span>
+                      </ul>
+                      <button
+                        type="button"
+                        disabled={uploading || !live}
+                        onClick={() => void doUpload()}
+                        className="mt-2.5 flex h-8 w-full items-center justify-center gap-1.5 rounded-[6px] bg-[var(--accent)] text-[12px] font-medium text-[var(--accent-ink)] transition-[filter] hover:brightness-110 disabled:opacity-50"
+                      >
+                        <IconUpload size={13} />
+                        {uploading ? "入库中…" : `上传并入库（${files.length}）`}
+                      </button>
                     </div>
-                    <p className="whitespace-pre-wrap text-xs text-[var(--text)]">{h.text.slice(0, 300)}{h.text.length > 300 ? "…" : ""}</p>
-                  </motion.div>
-                ))}
+                  )}
+
+                  {uploadResult && (
+                    <div className="mt-3 space-y-1 border-t border-[var(--seam)] pt-2.5">
+                      {uploadResult.accepted.map((a, i) => (
+                        <p key={i} className="flex items-center gap-1.5 text-[11.5px]" style={{ color: "var(--live)" }}>
+                          <IconCheck size={11} /> {a}
+                        </p>
+                      ))}
+                      {uploadResult.rejected.map((r, i) => (
+                        <p key={i} className="flex items-center gap-1.5 text-[11.5px]" style={{ color: "var(--stop)" }}>
+                          <IconClose size={11} /> {r.file}：{r.reason}
+                        </p>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              </section>
+
+              {/* 文档账本 */}
+              <section className="rounded-[10px] border border-[var(--seam)] bg-[var(--panel)]">
+                <header className="flex items-center gap-2 border-b border-[var(--seam)] px-4 py-2.5">
+                  <span className="eyebrow">文档账本</span>
+                  <span className="mono ml-1 text-[10.5px] text-[var(--ink-3)]">{docs.length}</span>
+                  <span className="ml-auto text-[10.5px] text-[var(--ink-3)]">存储 {listTarget || "—"}</span>
+                </header>
+
+                {loadingDocs ? (
+                  <div className="space-y-px p-4">
+                    {[0, 1, 2].map((i) => (
+                      <motion.div key={i} className="h-9 border-b border-[var(--seam)]"
+                        animate={{ opacity: [0.3, 0.6, 0.3] }} transition={{ duration: 1.3, repeat: Infinity, delay: i * 0.1 }} />
+                    ))}
+                  </div>
+                ) : docs.length === 0 ? (
+                  <div className="px-4 py-10 text-center">
+                    <p className="text-[12.5px] text-[var(--ink-2)]">还没有文档</p>
+                    <p className="mt-1 text-[11px] text-[var(--ink-3)]">上传一份政策文件，它就会出现在检索里。</p>
+                  </div>
+                ) : (
+                  <>
+                    <div className="grid grid-cols-[16px_1fr_70px_58px] items-center gap-2 border-b border-[var(--seam)] px-4 py-1.5">
+                      <span />
+                      <span className="eyebrow">文档 ID</span>
+                      <span className="eyebrow text-right">版本</span>
+                      <span className="eyebrow text-right">字数</span>
+                    </div>
+                    <ul className="max-h-72 overflow-y-auto">
+                      {docs.map((d) => (
+                        <li key={d.doc_id}>
+                          <label
+                            className={`grid cursor-pointer grid-cols-[16px_1fr_70px_58px] items-center gap-2 border-b border-[var(--seam)] px-4 py-2 transition-colors hover:bg-[var(--raised)]
+                              ${selected.has(d.doc_id) ? "bg-[var(--raised)]" : ""}`}
+                          >
+                            <input
+                              type="checkbox"
+                              checked={selected.has(d.doc_id)}
+                              onChange={() => toggleDoc(d.doc_id)}
+                              className="h-3 w-3 accent-[var(--accent)]"
+                            />
+                            <span className="min-w-0">
+                              <span className="mono block truncate text-[11.5px] text-[var(--ink)]">{d.doc_id}</span>
+                              {d.archived && <span className="text-[10px]" style={{ color: "var(--ink-3)" }}>已下架</span>}
+                            </span>
+                            <span className="mono text-right text-[10.5px] text-[var(--ink-3)]">v{d.content_version}</span>
+                            <span className="mono text-right text-[10.5px] text-[var(--ink-3)]">{d.length ?? d.chars ?? 0}</span>
+                          </label>
+                        </li>
+                      ))}
+                    </ul>
+                    {/* 破坏性操作：与表格隔开，二次确认 */}
+                    <div className="mt-0 flex items-center gap-2 px-4 py-3">
+                      <button
+                        type="button"
+                        disabled={selected.size === 0}
+                        onClick={() => void doArchive()}
+                        className={`inline-flex h-7 items-center gap-1 rounded-[5px] border px-2 text-[11px] transition-colors disabled:opacity-40
+                          ${confirmArchive
+                            ? "border-transparent bg-[var(--stop)] text-[var(--ground)]"
+                            : "border-[var(--stop)]/50 text-[var(--stop)] hover:bg-[var(--stop)]/10"}`}
+                      >
+                        <IconTrash size={11} />
+                        {confirmArchive ? `确认下架 ${selected.size} 篇` : `下架选中（${selected.size}）`}
+                      </button>
+                      {confirmArchive && (
+                        <button type="button" onClick={() => setConfirmArchive(false)} className="text-[11px] text-[var(--ink-3)] hover:text-[var(--ink-2)]">
+                          取消
+                        </button>
+                      )}
+                    </div>
+                  </>
+                )}
+              </section>
+            </div>
+
+            {/* ── 右列：混合检索 ── */}
+            <section className="rounded-[10px] border border-[var(--seam)] bg-[var(--panel)] lg:self-start">
+              <header className="flex items-center gap-2 border-b border-[var(--seam)] px-4 py-2.5">
+                <span className="eyebrow">混合检索</span>
+                <label className="ml-auto flex items-center gap-1.5 text-[10.5px] text-[var(--ink-3)]">
+                  <input
+                    type="checkbox"
+                    checked={useLlmOpt}
+                    onChange={(e) => setUseLlmOpt(e.target.checked)}
+                    className="h-3 w-3 accent-[var(--accent)]"
+                  />
+                  提示词改写
+                </label>
+              </header>
+
+              <div className="p-4">
+                <div className="flex gap-2">
+                  <div className="relative flex-1">
+                    <IconSearch size={13} className="pointer-events-none absolute left-2.5 top-1/2 -translate-y-1/2 text-[var(--ink-3)]" />
+                    <input
+                      value={query}
+                      onChange={(e) => setQuery(e.target.value)}
+                      onKeyDown={(e) => { if (e.key === "Enter") void doSearch(); }}
+                      placeholder="试一句客户常问的话"
+                      className="h-8 w-full rounded-[6px] border border-[var(--seam)] bg-[var(--raised)] pl-8 pr-2.5 text-[12.5px] text-[var(--ink)] outline-none transition-colors placeholder:text-[var(--ink-3)] focus:border-[var(--seam-strong)]"
+                    />
+                  </div>
+                  <button
+                    type="button"
+                    disabled={searching || !query.trim() || !live}
+                    onClick={() => void doSearch()}
+                    className="h-8 shrink-0 rounded-[6px] bg-[var(--accent)] px-3 text-[12px] font-medium text-[var(--accent-ink)] transition-[filter] hover:brightness-110 disabled:opacity-40"
+                  >
+                    {searching ? "检索中" : "检索"}
+                  </button>
+                </div>
+
+                {searchDone && (
+                  <div className="mt-3">
+                    <div className="flex flex-wrap items-center gap-x-2 gap-y-1 border-b border-[var(--seam)] pb-2 text-[10.5px] text-[var(--ink-3)]">
+                      <span className="eyebrow">命中 {hits.length}</span>
+                      {tiersUsed.map((t) => (
+                        <span key={t} className="mono rounded-[3px] bg-[var(--raised)] px-1.5 py-0.5 text-[var(--ink-2)]">
+                          {TIER_LABELS[t] ?? t}
+                        </span>
+                      ))}
+                      {llmApplied && optimizedQuery && (
+                        <span className="truncate">改写为「{optimizedQuery}」</span>
+                      )}
+                    </div>
+
+                    {hits.length === 0 ? (
+                      <p className="py-6 text-center text-[12px] text-[var(--ink-3)]">没有命中，换个说法或关掉提示词改写试试。</p>
+                    ) : (
+                      <ul className="mt-1">
+                        {hits.map((h, i) => {
+                          const scoreColor = h.score >= 0.7 ? "var(--live)" : h.score >= 0.4 ? "var(--hold)" : "var(--stop)";
+                          return (
+                            <motion.li
+                              key={h.doc_id + i}
+                              initial={reduced ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                              animate={{ opacity: 1, y: 0 }}
+                              transition={{ delay: 0.04 * i, duration: durations.micro / 1000, ease: easing }}
+                              className="border-b border-[var(--seam)] py-2.5 last:border-b-0"
+                            >
+                              <div className="mb-1 flex items-center gap-2">
+                                <span
+                                  className="mono text-[11px] font-medium"
+                                  style={{ color: scoreColor }}
+                                >
+                                  {Math.round(h.score * 100)}
+                                </span>
+                                <span className="mono min-w-0 flex-1 truncate text-[10.5px] text-[var(--ink-3)]">{h.doc_id}</span>
+                                {h.via.map((v) => (
+                                  <span key={v} className="mono shrink-0 rounded-[3px] border border-[var(--seam)] px-1 text-[9.5px] text-[var(--ink-3)]">
+                                    {TIER_LABELS[v] ?? v}
+                                  </span>
+                                ))}
+                              </div>
+                              <p className="line-clamp-3 text-[12px] leading-[1.65] text-[var(--ink-2)]">
+                                {h.text.slice(0, 220)}{h.text.length > 220 ? "…" : ""}
+                              </p>
+                            </motion.li>
+                          );
+                        })}
+                      </ul>
+                    )}
+                  </div>
+                )}
+
+                {!searchDone && (
+                  <p className="mt-3 border-t border-[var(--seam)] pt-3 text-[11px] leading-relaxed text-[var(--ink-3)]">
+                    语义向量、直觉层与提示词改写三路并行，命中结果按相关度排序。
+                  </p>
+                )}
               </div>
-            )}
-          </section>
+            </section>
+          </div>
         </div>
       </div>
     </GlobalShell>

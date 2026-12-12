@@ -1,8 +1,9 @@
-// 职责：对话页输入区。自适应高度 textarea + 发送/停止二合一按钮（形变动画而非瞬间替换）。
-// 有内容时"灰色空心 → 主色实心"；流式中变"停止方块"（spring.snappy 形变）。
+// 输入区：一行可自适应的输入，右侧一个方角发送键（流式时变为停止）。
+// 键位提示作为等宽小字，与输入同一基线，不做说明性段落。
 import { motion, AnimatePresence } from "framer-motion";
 import { useEffect, useRef, useState } from "react";
-import { springs, durations, easing, isReducedMotion } from "../../motion/tokens";
+import { isReducedMotion, durations, easing } from "../../motion/tokens";
+import { IconSend, IconStop } from "../../components/icons";
 
 export interface ChatInputProps {
   onSend: (text: string) => void;
@@ -14,18 +15,16 @@ export interface ChatInputProps {
 export function ChatInput({ onSend, onStop, streaming, disabled }: ChatInputProps) {
   const [text, setText] = useState("");
   const ref = useRef<HTMLTextAreaElement>(null);
+  const reduced = isReducedMotion();
 
-  // 自适应高度：按 scrollHeight 增长，上限 120px
   useEffect(() => {
     const el = ref.current;
     if (!el) return;
     el.style.height = "auto";
-    el.style.height = Math.min(el.scrollHeight, 120) + "px";
+    el.style.height = `${Math.min(el.scrollHeight, 168)}px`;
   }, [text]);
 
-  const canSend = text.trim().length > 0 && !streaming;
-  const reduced = isReducedMotion();
-
+  const canSend = text.trim().length > 0 && !streaming && !disabled;
   const submit = () => {
     if (!canSend) return;
     onSend(text.trim());
@@ -33,78 +32,63 @@ export function ChatInput({ onSend, onStop, streaming, disabled }: ChatInputProp
   };
 
   return (
-    <div className="flex items-end gap-2 rounded-2xl bg-[var(--surface)] p-2 shadow-[var(--shadow-1)]">
-      <motion.div
-        className="flex-1 px-2"
-        animate={
-          streaming
-            ? { opacity: 0.5 }
-            : { opacity: 1 }
-        }
-        transition={{ duration: durations.micro, ease: easing }}
-      >
-        <textarea
-          ref={ref}
-          value={text}
-          onChange={(e) => setText(e.target.value)}
-          onKeyDown={(e) => {
-            if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
-          }}
-          rows={1}
-          disabled={disabled}
-          placeholder={streaming ? "AI 正在回答…" : "输入问题，Enter 发送"}
-          className="w-full resize-none bg-transparent py-2 text-[15px] text-[var(--text)] outline-none
-            placeholder:text-[var(--text-2)] disabled:opacity-50"
-          aria-label="消息输入"
-        />
-      </motion.div>
-
-      {/* 发送 / 停止二合一按钮：共享 layoutId，形变而非替换 */}
-      <div className="relative h-10 w-10 shrink-0">
-        <AnimatePresence mode="wait">
-          {streaming ? (
-            <motion.button
-              key="stop"
-              type="button"
-              onClick={onStop}
-              initial={reduced ? { opacity: 0 } : { scale: 0.7, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={reduced ? { opacity: 0 } : { scale: 0.7, opacity: 0 }}
-              transition={{ type: "spring", ...springs.snappy }}
-              className="absolute inset-0 flex items-center justify-center rounded-xl bg-[var(--c-danger)]"
-              aria-label="停止"
-              whileHover={{ y: reduced ? 0 : -1 }}
-              whileTap={{ scale: 0.92, transition: { type: "spring", ...springs.snappy } }}
-            >
-              {/* 停止方块（白底红框） */}
-              <span className="block h-3.5 w-3.5 rounded-[3px] bg-white" />
-            </motion.button>
-          ) : (
-            <motion.button
-              key="send"
-              type="button"
-              onClick={submit}
-              disabled={!canSend}
-              initial={reduced ? { opacity: 0 } : { scale: 0.7, opacity: 0 }}
-              animate={{ scale: 1, opacity: 1 }}
-              exit={reduced ? { opacity: 0 } : { scale: 0.7, opacity: 0 }}
-              transition={{ type: "spring", ...springs.snappy }}
-              className={`absolute inset-0 flex items-center justify-center rounded-xl ${
-                canSend
-                  ? "bg-[var(--c-primary)] text-white shadow-[var(--shadow-1)]"
-                  : "bg-[var(--surface-2)] text-[var(--text-2)]"
-              } disabled:cursor-not-allowed`}
-              aria-label="发送"
-              whileHover={canSend && !reduced ? { y: -1, transition: { type: "spring", ...springs.snappy } } : undefined}
-              whileTap={canSend ? { scale: 0.92, transition: { type: "spring", ...springs.snappy } } : undefined}
-            >
-              {/* 箭头：主色实心态白色，空心态灰 */}
-              <svg width="16" height="16" viewBox="0 0 16 16" fill="none" className={canSend ? "text-white" : "text-[var(--text-2)]"}>
-                <path d="M8 3v10M8 3L4 7M8 3l4 4" stroke="currentColor" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round" />
-              </svg>
-            </motion.button>
-          )}
-        </AnimatePresence>
+    <div
+      className="flex items-end gap-2 rounded-[8px] border border-[var(--seam)] bg-[var(--raised)] px-2.5 py-2
+        transition-colors focus-within:border-[var(--seam-strong)]"
+    >
+      <textarea
+        ref={ref}
+        value={text}
+        onChange={(e) => setText(e.target.value)}
+        onKeyDown={(e) => {
+          if (e.key === "Enter" && !e.shiftKey) { e.preventDefault(); submit(); }
+        }}
+        rows={1}
+        disabled={disabled}
+        placeholder={streaming ? "回答生成中…" : "输入问题，Enter 发送"}
+        className="max-h-[168px] w-full resize-none bg-transparent py-1 text-[14px] leading-[1.6] text-[var(--ink)]
+          outline-none placeholder:text-[var(--ink-3)] disabled:opacity-60"
+        aria-label="消息输入"
+      />
+      <div className="flex shrink-0 items-center gap-1.5 pb-0.5">
+        <span className="mono hidden text-[10px] text-[var(--ink-3)] sm:block">⏎</span>
+        <div className="relative h-8 w-8">
+          <AnimatePresence mode="wait" initial={false}>
+            {streaming ? (
+              <motion.button
+                key="stop"
+                type="button"
+                onClick={onStop}
+                initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                transition={{ duration: durations.micro / 1000, ease: easing }}
+                className="absolute inset-0 flex items-center justify-center rounded-[6px] border border-[var(--stop)]/50 bg-[var(--stop)]/12 text-[var(--stop)] transition-colors hover:bg-[var(--stop)]/20"
+                aria-label="停止生成"
+              >
+                <IconStop size={14} />
+              </motion.button>
+            ) : (
+              <motion.button
+                key="send"
+                type="button"
+                onClick={submit}
+                disabled={!canSend}
+                initial={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={reduced ? { opacity: 0 } : { opacity: 0, scale: 0.9 }}
+                transition={{ duration: durations.micro / 1000, ease: easing }}
+                className={`absolute inset-0 flex items-center justify-center rounded-[6px] transition-colors
+                  ${canSend
+                    ? "bg-[var(--accent)] text-[var(--accent-ink)] hover:brightness-110"
+                    : "border border-[var(--seam)] bg-transparent text-[var(--ink-3)]"}`}
+                aria-label="发送"
+              >
+                <IconSend size={14} />
+              </motion.button>
+            )}
+          </AnimatePresence>
+        </div>
       </div>
     </div>
   );
