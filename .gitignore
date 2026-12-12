@@ -56,8 +56,7 @@ _verification/__pycache__/
 # Archify
 .archify/
 
-# 运行态 / 用户数据（绝不入库）
-eval/badcase.jsonl
+# 运行态 / 用户数据（绝不入库；badcase 已在 L29 忽略）
 web/qa/screenshots/
 tmp_diag.txt
 pytest_final.txt
