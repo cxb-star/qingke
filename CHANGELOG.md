@@ -45,7 +45,18 @@
 | `tmp_diag.txt` / `pytest_final.txt` / `pytest_report.txt` | 本地调试与测试输出 |
 | `web/qa/_debug_*` / `web/qa/_probe_*` / `_patch.py` / `_run_e2e.py` | 一次性探针，常含硬编码 token |
 
-历史因重写而哈希变化，新旧哈希对照见 v0.2.0 一节末尾的表格。
+历史因重写而哈希变化。当前提交序列与删除记录见文末「版本哈希台账」。
+
+### 本次提交
+
+| 哈希 | 提交 |
+| --- | --- |
+| `3c83fab` | 前端整体重做为石墨控制台（23 个文件，+1590 / −1194） |
+| `46c9e3d` | 补回 SupportPilot 拆分后的工作区说明（`task.md`） |
+| `61fc7b4` | v0.3.0 版本备注与 `.gitignore` 去重 |
+| （本提交） | 版本哈希台账（删除 / 整改 / 分离三条线） |
+
+远端 `main` 与标签 `v0.3.0` 均指向含本节的那个提交；以 `git rev-parse HEAD` 为准。
 
 ### 验证
 
@@ -122,3 +133,60 @@
 | `AGENT_TOOL_ROUTING` | `false` | 开启 ReAct 工具路由 |
 | `ALLOW_LOCAL_ADMIN_OPS` | `false` | 开启知识库写操作（上传/入库/归档） |
 | `ALLOW_DEV_TOKEN` | `false` | 开发环境换取 HMAC token（生产必须关闭） |
+
+---
+
+## 版本哈希台账
+
+> 2026-12-13 核对。标签 `v0.2.0` → `3c8528e`；`v0.3.0` → 含本节台账的提交（`git rev-parse v0.3.0^{}`）。
+
+### 删除（从历史中剔除的隐私 / 运行态数据）
+
+以下路径曾进入提交，现已从全部历史移除，并在 `.gitignore` 中永久忽略。
+移除发生在历史重写阶段，因此没有对应的「删除提交」——现在仓库里保留的只是补规则的那两个提交。
+
+| 路径 | 内容 | 现状 |
+| --- | --- | --- |
+| `eval/badcase.jsonl` | 真实工单号 + 用户问题原文（194 条） | 已从全部历史移除；`b712ee1` 补忽略规则 |
+| `web/qa/screenshots/` | 55 张 QA 截图，部分含真实会话画面 | 已从全部历史移除；`b712ee1` 补忽略规则 |
+| `tmp_diag.txt` / `pytest_final.txt` / `pytest_report.txt` | 本地调试与测试输出 | 已移除；`38c0374` 补忽略规则 |
+| `_run_e2e.py` / `_patch.py` | 硬编码本地 secret 的一次性脚本 | 已移除；`38c0374` 补忽略规则 |
+| `web/qa/_debug_*` / `web/qa/_probe_*` | 联调探针，常含 token 与对话片段 | 从未入库，规则已补 |
+
+剔除方式：`git filter-branch --index-filter` 重写全部 refs，随后删除 `refs/original`、备份分支与临时标签，
+`git reflog expire --expire=now --all` + `git gc --prune=now`。清理前的完整快照保留在
+`_backup/qingke-pre-scrub.bundle`（已忽略，不入库）。
+
+### 整改（当前仓库的完整提交序列）
+
+| 哈希 | 日期 | 提交 |
+| --- | --- | --- |
+| `b381ac4` | 12-11 01:18 | 基线快照：既有 RAG 客服系统 |
+| `281faa7` | 12-11 10:01 | ReAct 工具路由 + 知识库管理 API + 多轮历史 |
+| `7604a4f` | 12-11 10:01 | 忽略根 `node_modules` 并从索引移除 |
+| `7eb97c1` | 12-11 14:52 | `/kb/*` 收敛到 `/admin/knowledge/*` + 前端接线 |
+| `e24a4ed` | 12-11 14:52 | 升级文档补充 |
+| `e7a56b2` | 12-11 16:06 | 知识库面板文档、工单状态机对齐、隐私清理 |
+| `584378d` | 12-11 16:08 | 工单列表不泄漏 `:history` 子键 |
+| `cd9afd6` | 12-11 16:08 | 移除未使用的 `staggerDelay` 导入 |
+| `ea0dbb0` | 12-11 16:09 | QA 覆盖真实工单流转 |
+| `22ec0b6` | 12-11 16:09 | 步进点颜色改为动画驱动 |
+| `e27b7d1` | 12-11 16:09 | QA 选择任意未关闭工单 |
+| `ff765e3` | 12-11 16:10 | 旧工单合成最小时间线 |
+| `b712ee1` | 12-11 16:12 | 停止跟踪运行态数据与 QA 截图 |
+| `4f2b3d5` | 12-11 19:59 | v0.2.0 变更记录 |
+| `38c0374` | 12-11 20:07 | 整理 `.gitignore`，移除临时脚本 |
+| `3c8528e` | 12-11 20:09 | 修正第二轮历史重写后的哈希表 |
+| `3c83fab` | 12-13 00:46 | 前端整体重做为石墨控制台 |
+| `46c9e3d` | 12-12 22:36 | 记录与 SupportPilot 的拆分 |
+| `61fc7b4` | 12-13 01:18 | v0.3.0 版本备注与 `.gitignore` 去重 |
+| 本提交 | 12-13 | 版本哈希台账（删除 / 整改 / 分离） |
+
+### 分离（qingke 与 SupportPilot）
+
+| 仓库 / 目录 | 哈希 | 说明 |
+| --- | --- | --- |
+| `boss`（外层仓库） | `2e6474b3` | 移除 `agent_knowledge_self_built` 子模块指针，不再收编 qingke |
+| `SupportPilot`（原 `boss/agent_knowledge_self_built`） | `12c741f` | 独立仓库，远端 `cxb-star/SupportPilot`；现位于 `C:/Users/bin/Documents/ChatGPT/SupportPilot` |
+
+`boss` 此次改动只影响本地仓库（无远端）。
