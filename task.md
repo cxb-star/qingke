@@ -59,10 +59,10 @@
 
 ## 6. 工作区与版本状态
 
-- 工作区：C:\Users\bin\Documents\ChatGPT\boss专家；项目在 qingke/
-- 外层 git 仓库：仅 1 个初始 commit (7f00e7a, 2026-10-10)，只跟踪 agent_knowledge_self_built 子模块指针
-- qingke/ 本体：无任何 git 历史，全部文件 untracked；子模块 agent_knowledge_self_built 有 new commits/modified/untracked
-- 结论：项目目前只有文件级工作区，无版本历史兜底——收尾任务第 2 条优先级最高
+- 工作区：C:\Users\bin\Documents\ChatGPT\boss\qingke（独立 git 仓库，远端 cxb-star/qingke）
+- 已与 SupportPilot（原 agent_knowledge_self_built）彻底解绑：2026-12-12 迁到
+  C:\Users\bin\Documents\ChatGPT\SupportPilot，并从 boss 外层仓库移除其子模块指针
+- 结论：两个项目分属独立仓库、独立端口、独立启动脚本，互不依赖
 
 ---
 
