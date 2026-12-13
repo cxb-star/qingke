@@ -210,6 +210,7 @@ class UploadResult(BaseModel):
     accepted: list[dict]
     rejected: list[dict]
     store_target: str
+    warnings: list[dict] = []
 
 
 @router.post("/upload", response_model=UploadResult)
@@ -236,6 +237,15 @@ async def upload_files(
     # 未配置 embedding 时仍允许入库：FakeVectorStore 会存文本，关键词/直觉层照常可用；
     # 真正需要向量的后端（Qdrant）会在 ingest 里抛错，下面统一转成明确的 503。
     embed_fn = embed.embed if embed is not None else None
+    embedding_missing = embed is None
+    store_name = type(store).__name__
+    # 需要真实向量检索的后端若缺 embedding，宁可提前拒绝并说清缺什么，
+    # 也不要存进去之后在检索阶段悄悄退化。
+    if embedding_missing and "fake" not in store_name.lower():
+        raise HTTPException(
+            status_code=503,
+            detail=f"当前向量库（{store_name}）需要 embedding：请配置 EMBEDDING_BASE_URL / EMBEDDING_API_KEY 后重试",
+        )
 
     target = (store_target or getattr(request.app.state, "kb_store_target", "local") or "local").strip().lower()
     if target not in ("local", "s3"):
@@ -273,7 +283,20 @@ async def upload_files(
             rejected.append({"file": name, "reason": f"ValueError: {e}"})
         except Exception as e:  # noqa: BLE001
             rejected.append({"file": name, "reason": f"{e.__class__.__name__}: {e}"})
-    return UploadResult(accepted=accepted, rejected=rejected, store_target=fs.target)
+    return UploadResult(
+        accepted=accepted,
+        rejected=rejected,
+        store_target=fs.target,
+        warnings=(
+            [{
+                "key": "embedding",
+                "severity": "warning",
+                "missing_env": ["EMBEDDING_BASE_URL", "EMBEDDING_API_KEY"],
+                "hint": "未配置 embedding：本次入库只用关键词召回，语义检索不可用；补齐后需重新入库。",
+            }]
+            if embedding_missing and accepted else []
+        ),
+    )
 
 
 @router.get("/files")

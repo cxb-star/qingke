@@ -8,6 +8,8 @@ graph / ticket_store / auth，全部走 ``require_tenant`` 多租户鉴权：
 
 * ``POST /mcp/chat``     → 调用 agent graph（复用 /chat 全链路：限流+guard+trace+落库）
 * ``POST /mcp/tickets``  → 工单查询（open 列表 / 单条详情，与 /tickets 同源）
+* ``GET  /mcp/tickets``  → 工单列表（与 ``GET /tickets`` 完全等价，支持 status 过滤）
+* ``GET  /mcp/tickets/{ticket_no}`` → 单条详情（与 ``GET /tickets/{ticket_no}`` 等价）
 * ``GET  /mcp/health``   → 健康检查（无鉴权，返回 app.state 组件注入状态）
 
 协议层复用现有 HTTP + 多租户鉴权，零新增第三方依赖。
@@ -15,9 +17,23 @@ graph / ticket_store / auth，全部走 ``require_tenant`` 多租户鉴权：
 from fastapi import APIRouter, Request
 
 from app.auth import require_tenant
-from app.routes import ChatRequest, chat as _chat_impl
+from app.routes import (
+    ChatRequest,
+    TicketTransitionRequest,
+    chat as _chat_impl,
+    get_ticket as _get_ticket_impl,
+    list_tickets as _list_tickets_impl,
+    transition_ticket as _transition_ticket_impl,
+)
 
 mcp_router = APIRouter(prefix="/mcp")
+
+
+@mcp_router.get("/capabilities")
+async def mcp_capabilities(request: Request):
+    """能力体检（MCP 别名）：与 GET /capabilities 等价，供前端经 /mcp 代理访问。"""
+    from app import capabilities as caps
+    return caps.check(request.app.state)
 
 
 @mcp_router.get("/health")
@@ -59,3 +75,22 @@ async def mcp_tickets(req: dict | None = None, request: Request = None):
         return {"ticket_no": str(req["ticket_no"]), "ticket": data}
     open_ids = await store.list_open(trusted)
     return {"open": open_ids}
+
+
+@mcp_router.get("/tickets")
+async def mcp_list_tickets(request: Request, status: str = "open"):
+    """MCP 工单列表：直接复用 /tickets 的 handler，返回 {tickets: [...]} 与前端契约一致。"""
+    return await _list_tickets_impl(request, status)
+
+
+@mcp_router.get("/tickets/{ticket_no}")
+async def mcp_get_ticket(ticket_no: str, request: Request):
+    """MCP 单条工单：直接复用 /tickets/{ticket_no} 的 handler（含 history）。"""
+    return await _get_ticket_impl(ticket_no, request)
+
+
+@mcp_router.post("/tickets/{ticket_no}")
+async def mcp_transition_ticket(ticket_no: str, req: dict, request: Request):
+    """MCP 工单流转：与 POST /tickets/{ticket_no} 等价（状态机校验同源）。"""
+    transition_req = TicketTransitionRequest(**req, ticket_no=ticket_no)
+    return await _transition_ticket_impl(ticket_no, transition_req, request)

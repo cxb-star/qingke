@@ -34,6 +34,7 @@ export function TicketsPage() {
   const [detailHistory, setDetailHistory] = useState<TicketHistoryEntry[] | null>(null);
   const [highlightNo, setHighlightNo] = useState<string | null>(null);
   const [refreshing, setRefreshing] = useState(false);
+  const [loadError, setLoadError] = useState<string | null>(null);
   const reduced = isReducedMotion();
 
   const backendMode = useSettings((s) => s.backendMode);
@@ -50,9 +51,18 @@ export function TicketsPage() {
 
   const load = async () => {
     setLoading(true);
-    const t = backendMode === "live"
-      ? await client.listTickets("all").catch(() => [] as Ticket[])
-      : await mockListTickets();
+    setLoadError(null);
+    let t: Ticket[] = [];
+    if (backendMode === "live") {
+      try {
+        t = await client.listTickets("all");
+      } catch (e) {
+        // 不再把失败吞成空列表：空列表和"接口坏了"必须能区分开
+        setLoadError(e instanceof Error ? e.message : String(e));
+      }
+    } else {
+      t = await mockListTickets();
+    }
     setTickets(t);
     setLoading(false);
     try {
@@ -177,6 +187,18 @@ export function TicketsPage() {
                     transition={{ duration: 1.4, repeat: Infinity, delay: i * 0.1 }}
                   />
                 ))}
+              </div>
+            ) : loadError ? (
+              <div className="px-4 py-16 text-center">
+                <p className="text-[13px]" style={{ color: "var(--stop)" }}>工单加载失败</p>
+                <p className="mt-1 text-[11.5px] text-[var(--ink-3)]">{loadError}</p>
+                <button
+                  type="button"
+                  onClick={doRefresh}
+                  className="mt-3 inline-flex h-7 items-center gap-1 rounded-[6px] border border-[var(--seam)] px-2 text-[11px] text-[var(--ink-2)] hover:text-[var(--ink)]"
+                >
+                  <IconRefresh size={12} /> 重试
+                </button>
               </div>
             ) : shown.length === 0 ? (
               <div className="px-4 py-16 text-center">

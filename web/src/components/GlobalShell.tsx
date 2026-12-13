@@ -37,6 +37,8 @@ export function GlobalShell({ title, activeTab, onTab, children, headerAction, f
   const lastErrorAt = useRef(0);
 
   useEffect(() => {
+    // Mock 模式不打网络：健康态固定 ok（设置 Sheet 会显示"纯前端（Mock）"），不轮询。
+    if (backendMode !== "live") { setHealth("ok"); return; }
     let stop = false;
     const poll = async () => {
       try {

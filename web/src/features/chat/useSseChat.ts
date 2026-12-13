@@ -3,7 +3,6 @@
 // 关键时序：done 帧先 flush 残余 chunk（text 落地）再写 meta，避免"meta 先于 text"导致收尾编排不入场。
 import { useCallback, useEffect, useRef } from "react";
 import { openSseStream } from "../../api/sse";
-import { channelPrefix } from "../../api/adapters";
 import { mockSseStream, type MockScenario } from "../../api/mock";
 import { useSettings } from "../settings/settingsStore";
 import { useChatStore, nextMsgId, type ChatMessage } from "./chatStore";
@@ -23,6 +22,8 @@ interface StreamEvent {
   ticket_no?: string;
   error?: string;
   retry_after_ms?: number;
+  message?: string;
+  missing?: { key: string; label: string; missing_env: string[]; hint: string; severity?: string }[];
 }
 
 function devToken(): string {
@@ -105,6 +106,19 @@ export function useSseChat(opts: UseSseChatOptions = {}) {
     if (ev.done) {
       cancelAnimationFrame(rafRef.current);
       flushChunk();
+      // 配置缺失（如未配 LLM）：明确提示补配置，不要伪装成"转人工"
+      if (ev.error === "config_missing") {
+        useChatStore.getState().updateMessage(aid, {
+          meta: {
+            streaming: false,
+            failed: true,
+            configError: { message: ev.message ?? "当前缺少模型或配置，无法生成回答。", missing: ev.missing },
+          },
+        });
+        useChatStore.getState().setStreaming(false);
+        abortRef.current = null;
+        return;
+      }
       // 结构化错误帧：走重鉴权 / 退避
       if (ev.error === "unauthorized" || ev.error === "rate_limited") {
         // 延迟处理，避免在同步流里阻塞
@@ -135,7 +149,8 @@ export function useSseChat(opts: UseSseChatOptions = {}) {
   const sseReal = useCallback(
     async (aid: string, question: string, controller: AbortController): Promise<void> => {
       await openSseStream(
-        channelPrefix(useSettings.getState().channel) + "/chat/sse",
+        // SSE 走根路径 /chat/sse（Vite proxy 转发 /chat/*），不受通道前缀影响
+        "/chat/sse",
         { user_id: useChatStore.getState().userId, session_id: useChatStore.getState().sessionId, question },
         { Authorization: `Bearer ${devToken()}` },
         controller.signal,

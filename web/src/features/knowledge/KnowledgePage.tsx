@@ -35,6 +35,7 @@ export function KnowledgePage() {
   const [loadingDocs, setLoadingDocs] = useState(false);
   const [selected, setSelected] = useState<Set<string>>(new Set());
   const [confirmArchive, setConfirmArchive] = useState(false);
+  const [showArchived, setShowArchived] = useState(false);
 
   const [query, setQuery] = useState("");
   const [useLlmOpt, setUseLlmOpt] = useState(true);
@@ -131,6 +132,25 @@ export function KnowledgePage() {
 
   const activeCount = docs.filter((d) => !d.archived).length;
   const archivedCount = docs.length - activeCount;
+
+  // 列表过滤：默认只看在库；打开"显示已下架"后全部展示
+  const visibleDocs = showArchived ? docs : docs.filter((d) => !d.archived);
+  const allVisibleSelected = visibleDocs.length > 0 && visibleDocs.every((d) => selected.has(d.doc_id));
+  const toggleAll = () => {
+    setSelected(allVisibleSelected ? new Set() : new Set(visibleDocs.map((d) => d.doc_id)));
+  };
+
+  // 文档账本行内的状态标签：在库 / 已下架
+  const docBadge = (archived: boolean) => (
+    <span
+      className="mono rounded-[3px] border px-1 py-px text-[9.5px]"
+      style={archived
+        ? { color: "var(--ink-3)", borderColor: "var(--seam)" }
+        : { color: "var(--live)", borderColor: "color-mix(in srgb, var(--live) 40%, transparent)" }}
+    >
+      {archived ? "已下架" : "在库"}
+    </span>
+  );
 
   return (
     <GlobalShell
@@ -249,7 +269,16 @@ export function KnowledgePage() {
                 <header className="flex items-center gap-2 border-b border-[var(--seam)] px-4 py-2.5">
                   <span className="eyebrow">文档账本</span>
                   <span className="mono ml-1 text-[10.5px] text-[var(--ink-3)]">{docs.length}</span>
-                  <span className="ml-auto text-[10.5px] text-[var(--ink-3)]">存储 {listTarget || "—"}</span>
+                  <label className="ml-auto flex items-center gap-1.5 text-[10.5px] text-[var(--ink-3)]">
+                    <input
+                      type="checkbox"
+                      checked={showArchived}
+                      onChange={(e) => setShowArchived(e.target.checked)}
+                      className="h-3 w-3 accent-[var(--accent)]"
+                    />
+                    显示已下架
+                  </label>
+                  <span className="text-[10.5px] text-[var(--ink-3)]">存储 {listTarget || "—"}</span>
                 </header>
 
                 {loadingDocs ? (
@@ -267,13 +296,20 @@ export function KnowledgePage() {
                 ) : (
                   <>
                     <div className="grid grid-cols-[16px_1fr_70px_58px] items-center gap-2 border-b border-[var(--seam)] px-4 py-1.5">
-                      <span />
+                      <input
+                        type="checkbox"
+                        checked={allVisibleSelected}
+                        onChange={toggleAll}
+                        className="h-3 w-3 accent-[var(--accent)]"
+                        aria-label="全选当前列表"
+                        title="全选 / 取消当前列表"
+                      />
                       <span className="eyebrow">文档 ID</span>
                       <span className="eyebrow text-right">版本</span>
                       <span className="eyebrow text-right">字数</span>
                     </div>
                     <ul className="max-h-72 overflow-y-auto">
-                      {docs.map((d) => (
+                      {visibleDocs.map((d) => (
                         <li key={d.doc_id}>
                           <label
                             className={`grid cursor-pointer grid-cols-[16px_1fr_70px_58px] items-center gap-2 border-b border-[var(--seam)] px-4 py-2 transition-colors hover:bg-[var(--raised)]
@@ -286,8 +322,10 @@ export function KnowledgePage() {
                               className="h-3 w-3 accent-[var(--accent)]"
                             />
                             <span className="min-w-0">
-                              <span className="mono block truncate text-[11.5px] text-[var(--ink)]">{d.doc_id}</span>
-                              {d.archived && <span className="text-[10px]" style={{ color: "var(--ink-3)" }}>已下架</span>}
+                              <span className="flex items-center gap-1.5">
+                                <span className="mono truncate text-[11.5px] text-[var(--ink)]">{d.doc_id}</span>
+                                {docBadge(d.archived)}
+                              </span>
                             </span>
                             <span className="mono text-right text-[10.5px] text-[var(--ink-3)]">v{d.content_version}</span>
                             <span className="mono text-right text-[10.5px] text-[var(--ink-3)]">{d.length ?? d.chars ?? 0}</span>

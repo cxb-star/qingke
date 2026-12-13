@@ -164,7 +164,11 @@ async def generate_answer(state: AgentState) -> dict:
 
     prompt = GENERATE_ANSWER.format(
         history="\n".join(f"Q: {h.get('q','')}\nA: {h.get('a','')}" for h in state.get("history", [])),
-        docs="\n".join(d.get("text", d.get("doc_id", "")) for d in docs) or "（无候选文档）",
+        # 必须带 [来源N] 标记：输出守卫要求答案引用来源，否则整段会被清空。
+        docs="\n".join(
+            f"[来源{i + 1}] {d.get('text', d.get('doc_id', ''))}"
+            for i, d in enumerate(docs)
+        ) or "（无候选文档）",
         question=state["question"],
     )
     try:
@@ -178,9 +182,48 @@ async def generate_answer(state: AgentState) -> dict:
                        "marked_reference": marked}],
         }
     except LLMUnavailable:
+        # 生成模型不可用（限流/超时）时不要丢空答案：检索已命中就把原始条款摘出来，
+        # 并标注"需人工确认"，让用户至少拿到可执行的信息，而不是一句"转人工"。
+        excerpt = _fallback_excerpt(docs)
+        if excerpt:
+            return {
+                "answer": (
+                    "（生成模型繁忙，以下为知识库原文摘录，请以客服确认为准）\n\n"
+                    f"{excerpt}\n\n{_source_list(len(docs))}"
+                ),
+                "confidence": confidence,
+                "sources": state.get("sources", []),
+                "marked_reference": True,
+                "need_human": True,
+                "trace": [{"node": "generate_answer", "status": "fallback_excerpt",
+                           "reason": "LLMUnavailable"}],
+            }
         return {"answer": "", "need_human": True,
                 "trace": [{"node": "generate_answer", "status": "failed",
                            "reason": "LLMUnavailable"}]}
+
+
+def _fallback_excerpt(docs: list[dict], max_chars: int = 320) -> str:
+    """把检索到的文档拼成一段可读摘录（去重、截断）。"""
+    seen: set[str] = set()
+    parts: list[str] = []
+    total = 0
+    for i, d in enumerate(docs, start=1):
+        text = (d.get("text") or "").strip()
+        if not text or text in seen:
+            continue
+        seen.add(text)
+        room = max_chars - total
+        if room <= 0:
+            break
+        parts.append(f"[来源{i}] {text[:room]}")
+        total += len(parts[-1])
+    return "\n\n".join(parts).strip()
+
+
+def _source_list(n: int) -> str:
+    """输出守卫要求的来源引用标记，如 [来源1] [来源2]。"""
+    return " ".join(f"[来源{i}]" for i in range(1, n + 1))
 
 
 async def clarify_loop(state: AgentState) -> dict:

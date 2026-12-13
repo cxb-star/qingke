@@ -33,8 +33,41 @@ class Retriever:
         k = top_k if top_k else self.top_k
         rule_docs = await self._recall_rule(query, tenant_id)
         vec_docs = await self._recall_vector(query, tenant_id, k)
+        # 直觉层补位：未配 embedding（或向量后端是内存 FakeStore、语义盲区）时，
+        # 向量路恒为空。此时用全量语料做 TF-IDF 词法召回，否则入库的文档对 /chat 完全不可见。
+        if not vec_docs:
+            vec_docs = await self._recall_lexical(query, tenant_id, k)
         from knowledge.fusion import merge_and_rerank
         return merge_and_rerank(rule_docs, vec_docs, top_k=k)
+
+    async def _recall_lexical(self, query: str, tenant_id: str, top_k: int) -> list[dict]:
+        """词法兜底层：从 vector_store 拉当前租户的未归档语料，用 TF-IDF 打分。"""
+        store = self.vector_store
+        if store is None or not hasattr(store, "list_all"):
+            return []
+        try:
+            docs = await store.list_all(tenant_id)
+            corpus = [
+                {"doc_id": did, "text": info.get("text", ""),
+                 "content_version": info.get("content_version", 0)}
+                for did, info in docs.items()
+                if not info.get("archived") and info.get("text")
+            ]
+            if not corpus:
+                return []
+            from knowledge.retrieval import IntuitionRanker
+            hits = IntuitionRanker(corpus).rank(query, top_k)
+            if not hits:
+                return []
+            # 分数归一到 [0,1]，与向量层同量级，避免影响融合置信度阈值判断
+            top = hits[0]["score"] or 1.0
+            for h in hits:
+                h["score"] = round(h["score"] / top, 4)
+                h["via"] = "vector"
+            return hits
+        except Exception:
+            log.warning("lexical_recall_failed tenant=%s", tenant_id)
+            return []
 
     async def _recall_rule(self, query: str, tenant_id: str | None = None) -> list[dict]:
         """规则层：关键词命中 → 直接返回关联文档。"""

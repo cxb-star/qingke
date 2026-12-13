@@ -49,12 +49,14 @@ export function createApiClient(opts: ApiClientOptions = {}) {
   // 可插拔 refresher：模块级，由外部 setTokenRefresher 注入；null = 手动兜底
   let refresher: (() => Promise<string | null>) | null = null;
 
-  async function request<T>(method: "GET" | "POST", path: string, body?: unknown): Promise<T> {
+  /** root: true 时不走通道前缀，直接用根路径（/admin/* 在根下，不在 /mcp 别名层里）。 */
+  async function request<T>(method: "GET" | "POST", path: string, body?: unknown, root = false): Promise<T> {
     let attempt = 0;
     let currentToken = getToken();
     for (;;) {
       attempt++;
-      const res = await fetchImpl(prefix() + path, {
+      const url = root ? path : prefix() + path;
+      const res = await fetchImpl(url, {
         method,
         headers: { "Content-Type": "application/json", Authorization: `Bearer ${currentToken}` },
         body: body !== undefined ? JSON.stringify(body) : undefined,
@@ -101,7 +103,14 @@ export function createApiClient(opts: ApiClientOptions = {}) {
       request<Ticket & { history?: TicketHistoryEntry[] }>("GET", `/tickets/${encodeURIComponent(ticket_no)}`),
     transitionTicket: (ticket_no: string, req: TransitionRequest) =>
       request<{ ok: boolean; ticket_no: string; status: string }>("POST", `/tickets/${ticket_no}`, req),
-    health: () => request<{ status: HealthStatus }>("GET", "/mcp/health"),
+    /** 健康检查走固定 /mcp/health（Vite proxy 转发 /mcp/*），不受通道前缀影响。 */
+    health: () => fetchImpl("/mcp/health", {
+      method: "GET",
+      headers: { "Content-Type": "application/json", Authorization: `Bearer ${getToken()}` },
+    }).then((r) => {
+      if (!r.ok) throw new ApiError("client", `健康检查失败（${r.status}）`, r.status);
+      return r.json() as Promise<{ status: HealthStatus }>;
+    }),
     /** 注入"换新 token"逻辑（如调 /dev/refresh-token）；传 null 移除。 */
     setTokenRefresher: (fn: (() => Promise<string | null>) | null) => { refresher = fn; },
   };

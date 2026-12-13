@@ -66,5 +66,8 @@ _backup/
 # 一次性探针 / 联调脚本（常含硬编码 token、本地 secret、对话内容）
 web/qa/_debug_*
 web/qa/_probe_*
+_probe_*.py
+_ingest_kb.py
+_verify_flow.py
 _run_e2e.py
 _patch.py

@@ -71,10 +71,10 @@ export function initSettings() {
   const s = useSettings.getState();
   applyTheme(s.theme);
   setReducedMotionOverride(s.reducedMotion);
-  let tokenValid = true;
+  let tokenValid = false;
   try {
     const stored = localStorage.getItem(TOKEN_STORAGE_KEY);
-    tokenValid = !!stored || true;
+    tokenValid = !!stored;
   } catch { /* 隐私模式 */ }
   s.setTokenValid(tokenValid);
 }

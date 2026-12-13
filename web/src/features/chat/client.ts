@@ -6,7 +6,6 @@ import { useSettings } from "../settings/settingsStore";
 import { toast } from "../../components/ui/Toast";
 import { TOKEN_STORAGE_KEY } from "../../api/adapters";
 import { readDevSecret } from "../../api/hmac";
-import { channelPrefix } from "../../api/adapters";
 import type {
   KbDoc, KbListResult, KbSearchResult, KbStoreTarget, KbUploadResult,
 } from "../../api/types";
@@ -36,8 +35,8 @@ client.setTokenRefresher(async () => {
   const secret = readDevSecret();
   if (!secret) return null;
   try {
-    const base = channelPrefix(useSettings.getState().channel);
-    const res = await fetch(base + "/dev/refresh-token", {
+    // /dev/* 在根路径下，不受通道前缀影响
+    const res = await fetch("/dev/refresh-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
       body: JSON.stringify({ secret, tenant_id: "dev" }),
@@ -64,13 +63,13 @@ export const kbClient = {
   async upload(files: File[], target: KbStoreTarget): Promise<KbUploadResult> {
     const fd = new FormData();
     for (const f of files) fd.append("files", f);
-    const base = channelPrefix(useSettings.getState().channel);
     const token = (() => {
       try {
         return localStorage.getItem(TOKEN_STORAGE_KEY) || "dev-hmac-secret:dev-key-id";
       } catch { return "dev-hmac-secret:dev-key-id"; }
     })();
-    const res = await fetch(`${base}${ADMIN_KB}/upload?store_target=${target}`, {
+    // /admin/* 在根路径下（Vite proxy 转发 /admin/*），不走通道前缀
+    const res = await fetch(`${ADMIN_KB}/upload?store_target=${target}`, {
       method: "POST",
       headers: { Authorization: `Bearer ${token}` },
       body: fd,
@@ -84,21 +83,21 @@ export const kbClient = {
   async list(): Promise<KbListResult> {
     // /admin/knowledge/docs 分页返回 {total, docs:[{doc_id, archived, length, keyword,...}]}
     const [r, files] = await Promise.all([
-      client.request<{ total: number; docs: KbDoc[] }>("GET", `${ADMIN_KB}/docs?limit=200`),
-      client.request<{ store_target: string }>("GET", `${ADMIN_KB}/files`).catch(() => ({ store_target: "local" })),
+      client.request<{ total: number; docs: KbDoc[] }>("GET", `${ADMIN_KB}/docs?limit=200`, undefined, true),
+      client.request<{ store_target: string }>("GET", `${ADMIN_KB}/files`, undefined, true).catch(() => ({ store_target: "local" })),
     ]);
     return { docs: r.docs, store_target: files.store_target };
   },
 
   async remove(docIds: string[]): Promise<{ ok: boolean; archived: number; files_removed: number }> {
-    await client.request<{ ok: boolean }>("POST", `${ADMIN_KB}/archive`, { doc_ids: docIds, reason: "manual" });
+    await client.request<{ ok: boolean }>("POST", `${ADMIN_KB}/archive`, { doc_ids: docIds, reason: "manual" }, true);
     return { ok: true, archived: docIds.length, files_removed: 0 };
   },
 
   async search(question: string, useLlmOpt: boolean, topK = 4): Promise<KbSearchResult> {
     return client.request<KbSearchResult>("POST", `${ADMIN_KB}/search`, {
       question, use_llm_opt: useLlmOpt, top_k: topK,
-    });
+    }, true);
   },
 };
 

@@ -5,7 +5,7 @@ import { useEffect, useState } from "react";
 import { isReducedMotion, durations, easing } from "../../motion/tokens";
 import type { ChatMessage } from "./chatStore";
 import { HumanCard } from "./HumanCard";
-import { IconChevronRight, IconLayers } from "../../components/icons";
+import { IconChevronRight, IconLayers, IconClose } from "../../components/icons";
 
 export interface MessageBubbleProps {
   msg: ChatMessage;
@@ -134,6 +134,7 @@ export function MessageBubble({ msg, onRetry, onOpenTicket }: MessageBubbleProps
   const failed = meta?.failed ?? false;
   const hasText = msg.text.length > 0;
   const reduced = isReducedMotion();
+  const configError = meta?.configError;
 
   if (isUser) {
     return (
@@ -168,8 +169,32 @@ export function MessageBubble({ msg, onRetry, onOpenTicket }: MessageBubbleProps
       </div>
       <div className="max-w-[76ch] border-l border-[var(--seam)] pl-3.5">
         {!hasText && streaming && <Thinking />}
-        {!hasText && !streaming && (meta?.need_human || meta?.confidence !== undefined) && (
+        {!hasText && !streaming && !configError && (meta?.need_human || meta?.confidence !== undefined) && (
           <p className="text-[13px] text-[var(--ink-2)]">未能直接给出答案，已准备人工接手。</p>
+        )}
+
+        {configError && (
+          <div
+            className="rounded-[8px] border px-3 py-2.5"
+            style={{ borderColor: "color-mix(in srgb, var(--stop) 45%, transparent)", background: "color-mix(in srgb, var(--stop) 8%, transparent)" }}
+            role="alert"
+          >
+            <p className="flex items-center gap-1.5 text-[12.5px] font-medium" style={{ color: "var(--stop)" }}>
+              <IconClose size={12} /> 无法输出：缺少必要配置
+            </p>
+            <p className="mt-1 text-[12px] leading-relaxed text-[var(--ink-2)]">{configError.message}</p>
+            {configError.missing && configError.missing.length > 0 && (
+              <ul className="mt-2 space-y-1">
+                {configError.missing.map((m) => (
+                  <li key={m.key} className="text-[11.5px] text-[var(--ink-2)]">
+                    <span className="mono text-[var(--ink)]">{m.label}</span>
+                    <span className="ml-1 text-[var(--ink-3)]">缺 {m.missing_env.join(" / ")}</span>
+                    <div className="text-[11px] text-[var(--ink-3)]">{m.hint}</div>
+                  </li>
+                ))}
+              </ul>
+            )}
+          </div>
         )}
         {hasText && (
           <p className="whitespace-pre-wrap text-[14.5px] leading-[1.75] text-[var(--ink)]">
@@ -180,7 +205,7 @@ export function MessageBubble({ msg, onRetry, onOpenTicket }: MessageBubbleProps
 
         {!streaming && meta && hasText && <EvidenceBar meta={meta} onOpenTicket={onOpenTicket} />}
 
-        {(interrupted || failed) && (
+        {(interrupted || (failed && !configError)) && (
           <div className="mt-2.5 flex items-center gap-2 border-t border-[var(--seam)] pt-2">
             <span className="text-[11px]" style={{ color: "var(--stop)" }}>{interrupted ? "已中断" : "回答失败"}</span>
             <button

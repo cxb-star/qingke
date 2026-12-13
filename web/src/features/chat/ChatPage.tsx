@@ -15,6 +15,21 @@ import { IconArrowDown, IconClose, IconChevronRight } from "../../components/ico
 
 const VALID_SCENARIOS = ["normal", "low_conf", "need_human", "auth_fail", "rate_limit", "slow", "cut_off"];
 const PENDING_KEY = "qingke.pending_ticket";
+// Vite 只代理 /mcp、/chat、/tickets、/admin、/dev，能力体检走 /mcp 别名
+const CAPS_URL = "/mcp/capabilities";
+
+interface CapIssue {
+  key: string;
+  label: string;
+  severity: "blocker" | "warning";
+  missing_env: string[];
+  hint: string;
+}
+interface CapsReport {
+  ready: boolean;
+  blockers: CapIssue[];
+  warnings: CapIssue[];
+}
 
 const EXAMPLES = [
   { q: "我的退款多久能到账？", tag: "退款" },
@@ -37,7 +52,20 @@ export function ChatPage() {
   const scrollRef = useRef<HTMLDivElement>(null);
   const [atBottom, setAtBottom] = useState(true);
   const [netErr, setNetErr] = useState<string | null>(null);
+  const [caps, setCaps] = useState<CapsReport | null>(null);
+  const [capsDismissed, setCapsDismissed] = useState(false);
   const reduced = isReducedMotion();
+
+  // 页面级能力体检：缺 LLM / embedding 等直接提示，不等到发问才暴露
+  useEffect(() => {
+    if (backendMode !== "live") { setCaps(null); return; }
+    let gone = false;
+    fetch(CAPS_URL)
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d: CapsReport | null) => { if (!gone && d) setCaps(d); })
+      .catch(() => { /* 忽略：顶部条不是关键路径 */ });
+    return () => { gone = true; };
+  }, [backendMode]);
 
   useEffect(() => {
     const el = scrollRef.current;
@@ -88,6 +116,45 @@ export function ChatPage() {
           onRetry={() => setNetErr(null)}
           onDismiss={() => setNetErr(null)}
         />
+
+        {caps && !capsDismissed && (caps.blockers.length > 0 || caps.warnings.length > 0) && (
+          <div
+            className="shrink-0 border-b px-4 py-2 md:px-6"
+            style={{
+              borderColor: "var(--seam)",
+              background: caps.blockers.length ? "color-mix(in srgb, var(--stop) 8%, transparent)" : "color-mix(in srgb, var(--hold) 8%, transparent)",
+            }}
+          >
+            <div className="mx-auto flex w-full max-w-[760px] items-start gap-2">
+              <span
+                className="mt-1 block h-1.5 w-1.5 shrink-0 rounded-[1px]"
+                style={{ background: caps.blockers.length ? "var(--stop)" : "var(--hold)" }}
+                aria-hidden
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-[12px] font-medium" style={{ color: caps.blockers.length ? "var(--stop)" : "var(--hold)" }}>
+                  {caps.blockers.length ? "对话暂不可用：缺少必要模型配置" : "检索能力受限：部分模型未配置"}
+                </p>
+                <ul className="mt-1 space-y-0.5">
+                  {[...caps.blockers, ...caps.warnings].map((i) => (
+                    <li key={i.key} className="text-[11px] text-[var(--ink-2)]">
+                      <span className="mono text-[var(--ink)]">{i.label}</span>
+                      <span className="ml-1 text-[var(--ink-3)]">缺 {i.missing_env.join(" / ")}</span>
+                      <span className="text-[var(--ink-3)]"> · {i.hint}</span>
+                    </li>
+                  ))}
+                </ul>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCapsDismissed(true)}
+                className="shrink-0 text-[11px] text-[var(--ink-3)] hover:text-[var(--ink-2)]"
+              >
+                收起
+              </button>
+            </div>
+          </div>
+        )}
 
         <div ref={scrollRef} onScroll={onScroll} className="flex-1 overflow-y-auto">
           <div className="mx-auto w-full max-w-[760px] px-4 pb-6 pt-5 md:px-6">

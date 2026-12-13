@@ -14,6 +14,8 @@ export interface ChatMessage {
     streaming?: boolean;
     interrupted?: boolean;
     failed?: boolean;
+    /** 缺少模型/配置等系统性错误（如未配 LLM）：直接展示可执行的修复提示 */
+    configError?: { message: string; missing?: { key: string; label: string; missing_env: string[]; hint: string }[] };
   };
 }
 

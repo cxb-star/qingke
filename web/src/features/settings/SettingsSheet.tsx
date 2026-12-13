@@ -1,10 +1,16 @@
 // 设置与诊断：按「连接 / 外观 / 演示」三组排列，行式布局，标签在左、控件在右。
+// 权限契约：
+// - 后端健康：Live 模式轮询真实 /mcp/health；Mock 模式显示"纯前端（Mock）"，不报离线。
+// - 签发：真实调后端 /dev/refresh-token（校验 secret），失败给 toast；Mock 模式下禁用。
+// - 模拟失效：真实删除本地 token（后续请求 401 → 自动重签发）；重新登录：用已存 secret 重签。
+// - 剧本：仅 Mock 模式生效（影响下一条对话消息），Live 模式整组置灰。
 import { useState } from "react";
 import { Sheet } from "../../components/ui/Sheet";
 import { Segmented } from "../../components/ui/Segmented";
 import { useSettings, type MockScenario } from "./settingsStore";
 import { toast } from "../../components/ui/Toast";
-import { ensureLiveToken, writeDevSecret, readDevSecret } from "../../api/hmac";
+import { writeDevSecret, readDevSecret } from "../../api/hmac";
+import { TOKEN_STORAGE_KEY, channelPrefix } from "../../api/adapters";
 import type { HealthState } from "../../components/ui/HealthPill";
 import { IconCheck, IconClose } from "../../components/icons";
 
@@ -47,9 +53,64 @@ export function SettingsSheet({ open, onClose, health }: SettingsSheetProps) {
 
   const [secretDraft, setSecretDraft] = useState("");
   const [secretSaved, setSecretSaved] = useState(!!readDevSecret());
+  const [issuing, setIssuing] = useState(false);
 
-  const healthColor = health === "ok" ? "var(--live)" : health === "slow" ? "var(--hold)" : "var(--stop)";
-  const healthLabel = health === "ok" ? "正常" : health === "slow" ? "响应缓慢" : "离线";
+  const live = backendMode === "live";
+  // 健康语义只在 Live 下有意义；Mock 模式不做真实探活。
+  const healthColor = !live ? "var(--ink-3)" : health === "ok" ? "var(--live)" : health === "slow" ? "var(--hold)" : "var(--stop)";
+  const healthLabel = !live ? "纯前端（Mock）" : health === "ok" ? "正常" : health === "slow" ? "响应缓慢" : "离线";
+
+  /** 真实调后端 /dev/refresh-token：校验 secret 后签发 HMAC token 并持久化。 */
+  const issueToken = async (secret: string): Promise<boolean> => {
+    setIssuing(true);
+    try {
+      // /dev/* 在根路径下，不受通道前缀影响（Vite proxy 转发 /dev/*）。
+      const res = await fetch("/dev/refresh-token", {
+        method: "POST",
+        headers: { "Content-Type": "application/json" },
+        body: JSON.stringify({ secret, tenant_id: "dev" }),
+      });
+      if (!res.ok) return false;
+      const data = (await res.json()) as { token?: string };
+      if (!data.token) return false;
+      localStorage.setItem(TOKEN_STORAGE_KEY, data.token);
+      return true;
+    } catch {
+      return false;
+    } finally {
+      setIssuing(false);
+    }
+  };
+
+  /** 签发：存 secret → 调后端签发 → 更新 tokenValid / secretSaved。 */
+  const onIssue = async () => {
+    const s = secretDraft.trim();
+    if (!s) return;
+    writeDevSecret(s);
+    setSecretSaved(true);
+    const ok = await issueToken(s);
+    setTokenValid(ok);
+    toast(ok ? "已签发 live 凭证（/dev/refresh-token）" : "签发失败：后端未返回 token（检查后端与 AUTH_SECRET）", ok ? "success" : "error");
+  };
+
+  /** 模拟失效：真实删除本地 token，后续 401 走 refresher 自动重签。 */
+  const onInvalidate = () => {
+    try { localStorage.removeItem(TOKEN_STORAGE_KEY); } catch { /* 隐私模式 */ }
+    setTokenValid(false);
+    toast("本地凭证已作废，下次请求将自动重新登录", "warn");
+  };
+
+  /** 重新登录：用已存 secret 调后端重签；没有 secret 则提示先粘贴。 */
+  const onRelogin = async () => {
+    const s = readDevSecret();
+    if (!s) {
+      toast("未存 AUTH_SECRET，先粘贴再签发", "error");
+      return;
+    }
+    const ok = await issueToken(s);
+    setTokenValid(ok);
+    toast(ok ? "已重新登录" : "重新登录失败（检查后端与 AUTH_SECRET）", ok ? "success" : "error");
+  };
 
   return (
     <Sheet open={open} onClose={onClose} title="设置与诊断">
@@ -68,7 +129,7 @@ export function SettingsSheet({ open, onClose, health }: SettingsSheetProps) {
           onChange={(v) => setBackendMode(v as "mock" | "live")}
         />
       </Row>
-      <Row label="后端健康">
+      <Row label="后端健康" hint={live ? "轮询 /mcp/health" : "Mock 模式不打网络"}>
         <span className="inline-flex items-center gap-1.5 text-[11.5px]" style={{ color: healthColor }}>
           <span className="block h-1.5 w-1.5 rounded-[1px]" style={{ background: healthColor }} aria-hidden />
           {healthLabel}
@@ -81,7 +142,7 @@ export function SettingsSheet({ open, onClose, health }: SettingsSheetProps) {
           </span>
           <button
             type="button"
-            onClick={() => setTokenValid(!tokenValid)}
+            onClick={() => (tokenValid ? onInvalidate() : void onRelogin())}
             className="h-6 rounded-[4px] border border-[var(--seam)] px-2 text-[11px] text-[var(--ink-2)] hover:text-[var(--ink)]"
           >
             {tokenValid ? "模拟失效" : "重新登录"}
@@ -89,6 +150,7 @@ export function SettingsSheet({ open, onClose, health }: SettingsSheetProps) {
         </span>
       </Row>
       <div className="mb-4 flex gap-2">
+        {/* 签发 = 真实调 /dev/refresh-token；Mock 模式没有网络，禁用并给"切 Live"快捷入口 */}
         <input
           value={secretDraft}
           onChange={(e) => setSecretDraft(e.target.value)}
@@ -98,17 +160,21 @@ export function SettingsSheet({ open, onClose, health }: SettingsSheetProps) {
         <button
           type="button"
           className="h-8 shrink-0 rounded-[6px] bg-[var(--accent)] px-3 text-[11.5px] font-medium text-[var(--accent-ink)] disabled:opacity-40"
-          disabled={!secretDraft.trim()}
-          onClick={async () => {
-            if (!secretDraft.trim()) return;
-            writeDevSecret(secretDraft.trim());
-            const ok = await ensureLiveToken(secretDraft.trim());
-            setSecretSaved(!!ok);
-            toast(ok ? "已签发 live 凭证" : "签发失败", ok ? "success" : "error");
-          }}
+          disabled={!secretDraft.trim() || issuing || !live}
+          title={!live ? "Mock 模式不发请求，请先切到 Live" : undefined}
+          onClick={() => void onIssue()}
         >
-          {secretSaved ? "已签发" : "签发"}
+          {issuing ? "签发中…" : secretSaved ? "重新签发" : "签发"}
         </button>
+        {!live && (
+          <button
+            type="button"
+            onClick={() => setBackendMode("live")}
+            className="h-8 shrink-0 rounded-[6px] border border-[var(--seam)] px-2.5 text-[11px] text-[var(--ink-2)] hover:text-[var(--ink)]"
+          >
+            切 Live
+          </button>
+        )}
       </div>
 
       <div className="eyebrow mb-1 mt-5">外观</div>
@@ -136,11 +202,13 @@ export function SettingsSheet({ open, onClose, health }: SettingsSheetProps) {
       </Row>
 
       <div className="eyebrow mb-1 mt-5">演示</div>
-      <div className="flex flex-wrap gap-1 py-1">
+      {/* 剧本只影响 Mock 模式下一条消息；Live 模式整组置灰避免误导 */}
+      <div className={`flex flex-wrap gap-1 py-1 ${live ? "pointer-events-none opacity-40" : ""}`}>
         {SCENARIOS.map((sc) => (
           <button
             key={sc.value}
             type="button"
+            disabled={live}
             onClick={() => setScenario(sc.value)}
             className={`h-6 rounded-[4px] border px-2 text-[11px] transition-colors
               ${scenario === sc.value
@@ -150,6 +218,7 @@ export function SettingsSheet({ open, onClose, health }: SettingsSheetProps) {
             {sc.label}
           </button>
         ))}
+        {live && <span className="text-[10.5px] text-[var(--ink-3)]">剧本仅 Mock 模式生效</span>}
       </div>
     </Sheet>
   );

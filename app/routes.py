@@ -279,6 +279,13 @@ async def chat(req: ChatRequest, request: Request):
     )
 
 
+@router.get("/capabilities")
+async def capabilities(request: Request):
+    """能力体检：返回对话链路所需的模型/配置是否齐备（无需鉴权，供前端顶部提示）。"""
+    from app import capabilities as caps
+    return caps.check(request.app.state)
+
+
 @router.post("/chat/sse")
 async def chat_sse(req: ChatRequest, request: Request):
     req.tenant_id = await require_tenant(request, req.tenant_id)
@@ -291,6 +298,19 @@ async def chat_sse(req: ChatRequest, request: Request):
     if not in_result.ok:
         ERROR_COUNT.labels(tenant=req.tenant_id, node="input_guard").inc()
         p = json.dumps({"error": "input_rejected", "done": True}, ensure_ascii=False)
+        return StreamingResponse(iter([f"data: {p}\n\n"]), media_type="text/event-stream")
+
+    # 能力体检：缺模型/配置时直接回结构化错误，而不是让用户看到空消息后"转人工"
+    from app import capabilities as caps
+    _caps = caps.check(request.app.state)
+    if not _caps["ready"]:
+        msg = caps.blocking_message(_caps["blockers"])
+        p = json.dumps({
+            "error": "config_missing",
+            "message": msg,
+            "missing": _caps["blockers"],
+            "done": True,
+        }, ensure_ascii=False)
         return StreamingResponse(iter([f"data: {p}\n\n"]), media_type="text/event-stream")
 
     async def event_stream():
