@@ -17,9 +17,12 @@ class AgentState(TypedDict, total=False):
     confidence: float
 
     # 检索
-    retrieved_docs: Annotated[list[dict], add]
+    # 注意：这两个字段是「本轮检索快照」，必须整轮覆盖而不是累加——
+    # 用 add reducer 时，clarify 循环会重跑 retrieve_docs，来源会成倍堆叠
+    # （曾出现 sources 返回 12 条、同一文档重复 3 次）。
+    retrieved_docs: list[dict]
     rerank_score: float
-    sources: Annotated[list[str], add]
+    sources: list[str]
 
     # 生成
     answer: str

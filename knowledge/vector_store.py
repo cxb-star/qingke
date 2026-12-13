@@ -14,6 +14,7 @@ from __future__ import annotations
 import asyncio
 import inspect
 import math
+import re
 import time
 import uuid
 from abc import ABC, abstractmethod
@@ -65,6 +66,14 @@ def _coerce_limit(n) -> Optional[int]:
 def _point_id(tenant_id: str, doc_id: str) -> str:
     """doc_id -> 稳定 UUID。同一 (tenant, doc) 永远映射到同一 point，写入天然幂等。"""
     return str(uuid.uuid5(uuid.NAMESPACE_URL, f"qingke:{tenant_id}:{doc_id}"))
+
+
+_LEXICAL_RE = re.compile(r"[A-Za-z0-9]+|[\u4e00-\u9fff]")
+
+
+def _lexical_terms(text: str) -> set[str]:
+    """轻量分词：英文/数字按整词，中文按单字（中文无空格，不切字就永远匹配不上）。"""
+    return set(_LEXICAL_RE.findall((text or "").lower()))
 
 
 def _to_epoch_seconds(value) -> Optional[int]:
@@ -141,9 +150,12 @@ class VectorStore(ABC):
 class FakeVectorStore(VectorStore):
     """开发用内存实现，支持 search / add / get_text。"""
 
-    def __init__(self):
+    def __init__(self, embed_model=None):
         self._data: dict[str, dict[str, dict]] = {}  # tenant_id -> {doc_id: {text, metadata, embedding}}
         self._tenant_collections: set[str] = set()
+        # 可选：拿到 embedding 客户端时，search() 会用它算真实查询向量做余弦，
+        # 而不是以前那个与问题无关的常量伪向量（分数可能为负，直接判成低置信度）。
+        self._embed_model = embed_model
 
     def ensure_tenant(self, tenant_id: str):
         if tenant_id not in self._tenant_collections:
@@ -160,31 +172,64 @@ class FakeVectorStore(VectorStore):
         self._data[tenant_id].update(enriched)
 
     async def search(self, query: str, tenant_id: str, n: int = 4) -> list[dict]:
-        if tenant_id not in self._data:
+        docs = self._data.get(tenant_id)
+        if not docs:
             return []
-        docs = self._data[tenant_id]
+        q = await self._embed_query(query)
+        if q is None:
+            # 没有可用向量（未配 embedding / 文档没向量）：退化成词法打分，
+            # 至少让关键词层可用，且分数仍落在 [0,1]。
+            return self._search_lexical(query, tenant_id, n)
+        return self._search_by_vector(q, tenant_id, n)
+
+    async def _embed_query(self, query: str):
+        """把查询转成向量；客户端缺失或调用失败时返回 None（由上层降级）。"""
+        if self._embed_model is None:
+            return None
+        try:
+            emb = self._embed_model(query)
+            if inspect.isawaitable(emb):
+                emb = await emb
+            return _validate_vector(emb)
+        except Exception:
+            return None
+
+    def _search_by_vector(self, q, tenant_id: str, n: int) -> list[dict]:
+        """用真实查询向量做余弦相似度检索（与 Qdrant cosine 语义一致）。"""
+        docs = self._data.get(tenant_id) or {}
+        q = _validate_vector(q)
+        if q is None:
+            return []
+        q_mag = (sum(v * v for v in q) ** 0.5) or 1.0
         results = []
-        q_words = set(query.lower().split())
+        for doc_id, item in docs.items():
+            if item.get("archived"):
+                continue
+            emb = _validate_vector(item.get("embedding"))
+            if emb is None or len(emb) != len(q):
+                continue
+            dot = sum(a * b for a, b in zip(emb, q))
+            mag = (sum(v * v for v in emb) ** 0.5) or 1.0
+            score = dot / (mag * q_mag)
+            results.append({"id": doc_id, "score": round(score, 4),
+                            "text": item.get("text", ""),
+                            "content_version": item.get("content_version", 0)})
+        results.sort(key=lambda x: x["score"], reverse=True)
+        return results[:n]
+
+    def _search_lexical(self, query: str, tenant_id: str, n: int) -> list[dict]:
+        """无向量时的词法兜底：英文按词、中文按字，按重合度打分。"""
+        docs = self._data.get(tenant_id, {})
+        q_words = _lexical_terms(query)
+        results = []
         for doc_id, item in docs.items():
             if item.get("archived"):
                 continue
             text = item.get("text", "")
-            score = 0.0
-            if item.get("embedding"):
-                # 简单余弦相似度（与嵌入维度相同）
-                emb = item["embedding"]
-                q_emb = [0.1] * len(emb)  # 伪查询向量
-                dot = sum(a * b for a, b in zip(emb, q_emb))
-                mag_a = (sum(a * a for a in emb) ** 0.5) or 1
-                mag_b = (sum(b * b for b in q_emb) ** 0.5) or 1
-                score = dot / (mag_a * mag_b)
-            else:
-                # 无向量时退化为关键词匹配
-                words = set(text.lower().split())
-                if q_words & words:
-                    score = 0.9
-                else:
-                    continue
+            overlap = q_words & _lexical_terms(text)
+            if not overlap:
+                continue
+            score = min(0.9, 0.3 + 0.6 * len(overlap) / max(1, len(q_words)))
             results.append({"id": doc_id, "score": round(score, 4), "text": text,
                             "content_version": item.get("content_version", 0)})
         results.sort(key=lambda x: x["score"], reverse=True)
@@ -576,7 +621,9 @@ def get_vector_store(settings, embed_model=None) -> Optional[VectorStore]:
             embed_model=embed_model,
         )
     if backend == "fake":
-        return FakeVectorStore()
+        # 传入 embedding 客户端后，Fake 的 search() 能做真实余弦，
+        # 否则本地跑起来永远只有词法兜底（分数还可能被判成低置信度）。
+        return FakeVectorStore(embed_model=embed_model)
     raise ValueError(f"未知的 VECTOR_BACKEND: {backend!r}（可选 qdrant / fake）")
 
 
