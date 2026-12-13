@@ -10,10 +10,12 @@
 
 ## 目录
 
+- [快速开始](#快速开始)
 - [架构总览](#架构总览)
 - [目录结构](#目录结构)
 - [技术栈](#技术栈)
 - [安装与运行](#安装与运行)
+- [常见问题](#常见问题)
 - [配置（.env）](#配置env)
 - [核心链路](#核心链路)
 - [API 接口](#api-接口)
@@ -24,6 +26,76 @@
 - [测试](#测试)
 - [生产部署注意项](#生产部署注意项)
 - [版本记录](#版本记录)
+
+---
+
+## 快速开始
+
+环境要求：Python 3.10+；Node.js 18+（只有改前端时才需要）。
+
+**第 1 步：安装后端依赖**（项目根目录。已装好依赖可直接跳到第 3 步）
+
+```powershell
+python -m venv .venv
+.\.venv\Scripts\Activate.ps1
+pip install -r requirements.txt
+```
+
+macOS / Linux 把前两行换成 `python -m venv .venv && source .venv/bin/activate`。
+
+**第 2 步：准备 `.env`**（根目录，最小可跑三行；外部服务留空即自动降级）
+
+```env
+AUTH_SECRET=dev-secret
+ALLOW_DEV_TOKEN=true
+ALLOW_LOCAL_ADMIN_OPS=true
+```
+
+需要对话模型时追加三行（任意 OpenAI 兼容端点）：`LLM_BASE_URL`、`LLM_API_KEY`、`LLM_MODEL`。
+要完整模板就 `Copy-Item .env.example .env`，但记得把 `REPLACE_WITH_PROVIDER_KEY` 这类占位符**整行删掉或留空**——占位符非空会被当成「已配置」，请求打到假端点后才失败。
+
+改完 `.env` 必须重启后端才生效：配置只在 startup 时读取一次。
+
+**第 3 步：启动**
+
+```powershell
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
+```
+
+启动日志会打印本次生效的能力组合，可用来确认降级是否符合预期：
+
+```
+[startup] redis=fakeredis llm=deepseek-chat embed=none vector=FakeVectorStore langfuse=off rule_index=0 keywords
+```
+
+**第 4 步：验证**（浏览器直接打开或 curl 均可）
+
+| 检查 | 期望结果 | 不符时看哪里 |
+| --- | --- | --- |
+| `GET http://127.0.0.1:8000/health` | `{"status":"ok"}` | 端口占用、启动日志 |
+| `GET http://127.0.0.1:8000/mcp/health` | `components` 里 redis / vector_store / ticket_store / auth 为 `true` | 对应组件的 `.env` |
+| `GET http://127.0.0.1:8000/capabilities` | `ready: true`；`false` 时看 `blockers` | 缺 `LLM_BASE_URL` / `LLM_API_KEY` |
+| 打开 `http://127.0.0.1:8000/` | 石墨控制台页面 | 没有 `web/dist` → 先 `npm run build` |
+
+页面默认是 Mock 模式（纯本地数据，不发请求）。要连真实后端：设置里把「后端模式」切到 Live，粘贴 `AUTH_SECRET` 点「签发」，前端会用 WebCrypto 生成合法 HMAC 凭证。
+
+> 想不动浏览器先试一次对话，用开发凭证直连即可：
+>
+> ```powershell
+> $tok = (Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/dev/refresh-token `
+>   -ContentType "application/json" -Body '{"secret":"dev-secret","tenant_id":"dev"}').token
+> Invoke-RestMethod -Method Post -Uri http://127.0.0.1:8000/chat `
+>   -Headers @{ Authorization = "Bearer $tok" } -ContentType "application/json" `
+>   -Body '{"user_id":"u1","session_id":"s1","question":"你好"}'
+> ```
+
+**改前端时**开第二个终端，Vite 代理默认指向 `127.0.0.1:8001`，后端在 8000 时要显式传 `BACKEND_PORT`：
+
+```powershell
+cd web
+npm install
+$env:BACKEND_PORT="8000"; npm run dev    # 打开 http://127.0.0.1:5173/，改代码即时热更新
+```
 
 ---
 
@@ -145,6 +217,8 @@ qingke/
 
 ## 安装与运行
 
+> 只想尽快把页面跑起来，看上面的 [快速开始](#快速开始)；这一节展开每一步的细节和可选外部服务。
+
 ### 1. 安装依赖
 
 ```bash
@@ -206,6 +280,32 @@ docker run -p 6333:6333 qdrant/qdrant
 # 审核闸门：approve 时自动切块→embed→写 Qdrant（需 ALLOW_LOCAL_ADMIN_OPS=true）
 python -m scripts.review_gate --tenant default --doc docs/sample_policy.txt --action approve
 ```
+
+---
+
+## 常见问题
+
+**`/health` 正常，但 `/chat`、`/tickets` 卡十几秒后报 500 / `Timeout connecting to server`。**
+`.env` 里填了 `REDIS_URL` 但本机没起 Redis。`_get_redis()` 只在 `REDIS_URL` 为空时才降级到 fakeredis，
+填了地址就会真的去连。二选一：注释掉 `REDIS_URL` 重启（数据只存内存），或 `docker run -p 6379:6379 redis:7`。
+`/health` 只回静态 `ok`，不探下游依赖，所以不能用来判断 Redis 是否可用——看 `/mcp/health`。
+
+**对话返回「已为您建工单」或空答案，而不是模型回答。**
+先看 `GET /capabilities`：`ready=false` 表示缺 LLM 配置（`LLM_BASE_URL` / `LLM_API_KEY`），对话页顶部也会给出同样的提示。
+改完 `.env` 必须重启后端才生效（配置在 startup 时读取一次）。
+
+**页面 404 或改了前端却没变化。**
+后端只托管 `web/dist`。没有该目录时 API 正常但 `/` 返回 404；改过 `web/src` 后必须 `npm run build` 重新生成产物，
+开发时更推荐 `npm run dev` 用 Vite 热更新。
+
+**`npm run dev` 打开后接口 404 / 502。**
+Vite 代理默认打 `127.0.0.1:8001`。后端跑在别的端口就用 `$env:BACKEND_PORT="8000"; npm run dev`（PowerShell）覆盖。
+
+**知识库上传/下架返回 403。**
+写操作受 `ALLOW_LOCAL_ADMIN_OPS` 闸门保护，需要在 `.env` 或启动命令里设为 `true` 并重启。
+
+**启动直接 `RuntimeError: QDRANT_DISTANCE 只允许 cosine`。**
+检索分数契约写死余弦相似度，把 `QDRANT_DISTANCE` 改回 `cosine` 即可（换 embedding 模型时还要同步 `QDRANT_VECTOR_SIZE` 并重建 collection）。
 
 ---
 
@@ -375,17 +475,17 @@ verifier 是可注入的（任何实现 `async verify(token) -> {"tenant_id"}` �
 ```bash
 cd web
 npm install
-npm run dev        # Vite 开发服务，默认代理到 127.0.0.1:8000
+npm run dev        # Vite 开发服务，默认代理到 127.0.0.1:8001
 npm run build      # 产物写到 web/dist
 npm run typecheck  # tsc --noEmit
 npm test           # vitest
 ```
 
-后端端口不是 8000 时，用环境变量覆盖代理目标（[`web/vite.config.ts`](web/vite.config.ts)）：
+后端端口不是 8001 时，用环境变量覆盖代理目标（[`web/vite.config.ts`](web/vite.config.ts)）：
 
 ```bash
 # PowerShell
-$env:BACKEND_PORT="8123"; npm run dev
+$env:BACKEND_PORT="8000"; npm run dev
 ```
 
 后端启动时会探测 `WEB_DIST_DIR`（缺省 `web/dist`），存在则以 `StaticFiles` 挂载在 `/`。静态托管**必须最后注册**（在 `/health` 等 API 路由之后），这样 `StaticFiles` 只兜底未匹配的 GET，绝不拦截接口。没构建前端时只是「API 照常、静态 404」，不影响服务。
@@ -401,11 +501,14 @@ $env:BACKEND_PORT="8123"; npm run dev
 
 本地跑完整控制台：
 
-```bash
-# 鉴权密钥 + 写操作闸门 + 已构建的前端产物
-ALLOW_LOCAL_ADMIN_OPS=true ALLOW_DEV_TOKEN=true uvicorn app.main:app --port 8000
+```powershell
+# 鉴权密钥 + 写操作闸门 + 已构建的前端产物（Windows）
+$env:ALLOW_LOCAL_ADMIN_OPS="true"; $env:ALLOW_DEV_TOKEN="true"
+python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 # 打开 http://127.0.0.1:8000/#kb
 ```
+
+macOS / Linux 写法：`ALLOW_LOCAL_ADMIN_OPS=true ALLOW_DEV_TOKEN=true python -m uvicorn app.main:app --port 8000`。
 
 ### 知识库控制面板（`#kb`）
 
