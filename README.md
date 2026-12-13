@@ -77,7 +77,8 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 | `GET http://127.0.0.1:8000/capabilities` | `ready: true`；`false` 时看 `blockers` | 缺 `LLM_BASE_URL` / `LLM_API_KEY` |
 | 打开 `http://127.0.0.1:8000/` | 石墨控制台页面 | 没有 `web/dist` → 先 `npm run build` |
 
-页面默认是 Mock 模式（纯本地数据，不发请求）。要连真实后端：设置里把「后端模式」切到 Live，粘贴 `AUTH_SECRET` 点「签发」，前端会用 WebCrypto 生成合法 HMAC 凭证。
+页面默认是 Mock 模式（纯本地数据，不发请求）。要连真实后端：设置里把「后端模式」切到 Live，粘贴 `AUTH_SECRET` 的**值**（整行 `AUTH_SECRET=xxx` 直接粘贴也行，前端会自动剥掉前缀）点「签发」，前端会用 WebCrypto 生成合法 HMAC 凭证。
+签发失败时 toast 会直接说明原因：密钥不符（403）、开关未开（404）、连不上后端。
 
 > 想不动浏览器先试一次对话，用开发凭证直连即可：
 >
@@ -89,12 +90,12 @@ python -m uvicorn app.main:app --host 127.0.0.1 --port 8000
 >   -Body '{"user_id":"u1","session_id":"s1","question":"你好"}'
 > ```
 
-**改前端时**开第二个终端，Vite 代理默认指向 `127.0.0.1:8001`，后端在 8000 时要显式传 `BACKEND_PORT`：
+**改前端时**开第二个终端，Vite 代理默认指向 `127.0.0.1:8000`（与上面的启动命令一致）；后端在别的端口时传 `BACKEND_PORT` 覆盖：
 
 ```powershell
 cd web
 npm install
-$env:BACKEND_PORT="8000"; npm run dev    # 打开 http://127.0.0.1:5173/，改代码即时热更新
+npm run dev    # 打开 http://127.0.0.1:5173/，改代码即时热更新
 ```
 
 ---
@@ -298,8 +299,8 @@ python -m scripts.review_gate --tenant default --doc docs/sample_policy.txt --ac
 后端只托管 `web/dist`。没有该目录时 API 正常但 `/` 返回 404；改过 `web/src` 后必须 `npm run build` 重新生成产物，
 开发时更推荐 `npm run dev` 用 Vite 热更新。
 
-**`npm run dev` 打开后接口 404 / 502。**
-Vite 代理默认打 `127.0.0.1:8001`。后端跑在别的端口就用 `$env:BACKEND_PORT="8000"; npm run dev`（PowerShell）覆盖。
+**`npm run dev` 打开后接口 404 / 502，设置页显示「后端健康：离线」。**
+Vite 代理默认打 `127.0.0.1:8000`。后端跑在别的端口就用 `$env:BACKEND_PORT="8011"; npm run dev` 覆盖，两边端口必须一致。
 
 **知识库上传/下架返回 403。**
 写操作受 `ALLOW_LOCAL_ADMIN_OPS` 闸门保护，需要在 `.env` 或启动命令里设为 `true` 并重启。
@@ -475,17 +476,17 @@ verifier 是可注入的（任何实现 `async verify(token) -> {"tenant_id"}` �
 ```bash
 cd web
 npm install
-npm run dev        # Vite 开发服务，默认代理到 127.0.0.1:8001
+npm run dev        # Vite 开发服务，默认代理到 127.0.0.1:8000
 npm run build      # 产物写到 web/dist
 npm run typecheck  # tsc --noEmit
 npm test           # vitest
 ```
 
-后端端口不是 8001 时，用环境变量覆盖代理目标（[`web/vite.config.ts`](web/vite.config.ts)）：
+后端端口不是 8000 时，用环境变量覆盖代理目标（[`web/vite.config.ts`](web/vite.config.ts)）：
 
 ```bash
 # PowerShell
-$env:BACKEND_PORT="8000"; npm run dev
+$env:BACKEND_PORT="8011"; npm run dev
 ```
 
 后端启动时会探测 `WEB_DIST_DIR`（缺省 `web/dist`），存在则以 `StaticFiles` 挂载在 `/`。静态托管**必须最后注册**（在 `/health` 等 API 路由之后），这样 `StaticFiles` 只兜底未匹配的 GET，绝不拦截接口。没构建前端时只是「API 照常、静态 404」，不影响服务。

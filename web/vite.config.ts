@@ -2,8 +2,8 @@
 import { defineConfig } from "vite";
 import react from "@vitejs/plugin-react";
 
-// 后端地址可覆盖：BACKEND_PORT=8011 npm run dev（默认 8000，本机实际 8001 时改这里）
-const backend = `http://127.0.0.1:${process.env.BACKEND_PORT || "8001"}`;
+// 后端地址可覆盖：$env:BACKEND_PORT="8011"; npm run dev（默认 8000，与 README 启动命令一致）
+const backend = `http://127.0.0.1:${process.env.BACKEND_PORT || "8000"}`;
 
 export default defineConfig({
   plugins: [react()],
