@@ -36,6 +36,26 @@ export function readDevSecret(): string | null {
   }
 }
 
+/**
+ * 规范化用户粘贴的 secret：容忍整行 `.env` 拷贝过来的 `AUTH_SECRET=xxx`
+ * 形态（含周边引号、export 前缀、行内注释），只留真正的值。
+ * 后端校验的是原始值，多带 `AUTH_SECRET=` 会被判 403。
+ */
+export function normalizeSecret(raw: string): string {
+  let s = (raw ?? "").trim();
+  if (!s) return "";
+  // export AUTH_SECRET=xxx / AUTH_SECRET = xxx
+  s = s.replace(/^export\s+/i, "");
+  const m = /^(?:AUTH_SECRET|SECRET)\s*=\s*(.*)$/is.exec(s);
+  if (m) s = m[1];
+  s = s.trim();
+  // 去掉包裹引号（成对才去）
+  if (s.length >= 2 && ((s.startsWith('"') && s.endsWith('"')) || (s.startsWith("'") && s.endsWith("'")))) {
+    s = s.slice(1, -1);
+  }
+  return s.trim();
+}
+
 /** 存 dev secret。 */
 export function writeDevSecret(secret: string) {
   try { localStorage.setItem("qingke.auth_secret", secret); } catch { /* 忽略 */ }
@@ -43,7 +63,7 @@ export function writeDevSecret(secret: string) {
 
 /** 签发并持久化 token（live 模式下 client 用）。 */
 export async function ensureLiveToken(secret?: string): Promise<string | null> {
-  const s = secret ?? readDevSecret();
+  const s = normalizeSecret(secret ?? readDevSecret() ?? "");
   if (!s) return null;
   const token = await signToken(s, "dev");
   try { localStorage.setItem(TOKEN_STORAGE_KEY, token); } catch { /* 忽略 */ }

@@ -11,8 +11,7 @@ import { RouteTransition } from "./features/layout/RouteTransition";
 import { ErrorBoundary } from "./components/ErrorBoundary";
 import { Toaster } from "./components/ui/Toast";
 import { initSettings, useSettings } from "./features/settings/settingsStore";
-import { ensureLiveToken, readDevSecret, writeDevSecret } from "./api/hmac";
-import { TOKEN_STORAGE_KEY } from "./api/adapters";
+import { ensureLiveToken, readDevSecret, writeDevSecret, normalizeSecret } from "./api/hmac";
 import "./index.css";
 
 type PageKey = "chat" | "tickets" | "story" | "demo" | "kb";
@@ -39,18 +38,22 @@ let lastPath: string = location.hash || "#chat";
 initSettings();
 
 // 启动时自动获取有效 HMAC token（live 模式）：
-// 1. 确保 localStorage 有 dev secret
-// 2. 用 Web Crypto 签发有效 token 存入 localStorage
+// 1. 确保 localStorage 有 dev secret，且剥掉误粘贴的 "AUTH_SECRET=" 前缀
+// 2. 用 Web Crypto 按当前 secret 重签一次（本地计算，不发网络），保证 token 与密钥一致
 async function initLiveToken(): Promise<void> {
   try {
     if (useSettings.getState().backendMode !== "live") return;
-    if (!readDevSecret()) {
+    const stored = readDevSecret();
+    const secret = normalizeSecret(stored ?? "");
+    if (!secret) {
       writeDevSecret("test-secret-for-local-dev");
+    } else if (stored && secret !== stored) {
+      writeDevSecret(secret); // 修正历史误存的 "AUTH_SECRET=xxx" 形态
     }
-    const existing = localStorage.getItem(TOKEN_STORAGE_KEY);
-    if (existing && existing.includes(".")) return;
-    await ensureLiveToken();
-    console.log("[qingke] Live token initialized");
+    const token = await ensureLiveToken();
+    useSettings.getState().setTokenValid(!!token);
+    if (token) console.log("[qingke] Live token initialized");
+    else console.warn("[qingke] Live token missing AUTH_SECRET");
   } catch (e) {
     console.warn("[qingke] Failed to init live token:", e);
   }

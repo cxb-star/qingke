@@ -9,7 +9,7 @@ import { Sheet } from "../../components/ui/Sheet";
 import { Segmented } from "../../components/ui/Segmented";
 import { useSettings, type MockScenario } from "./settingsStore";
 import { toast } from "../../components/ui/Toast";
-import { writeDevSecret, readDevSecret } from "../../api/hmac";
+import { writeDevSecret, readDevSecret, normalizeSecret } from "../../api/hmac";
 import { TOKEN_STORAGE_KEY, channelPrefix } from "../../api/adapters";
 import type { HealthState } from "../../components/ui/HealthPill";
 import { IconCheck, IconClose } from "../../components/icons";
@@ -60,23 +60,27 @@ export function SettingsSheet({ open, onClose, health }: SettingsSheetProps) {
   const healthColor = !live ? "var(--ink-3)" : health === "ok" ? "var(--live)" : health === "slow" ? "var(--hold)" : "var(--stop)";
   const healthLabel = !live ? "纯前端（Mock）" : health === "ok" ? "正常" : health === "slow" ? "响应缓慢" : "离线";
 
-  /** 真实调后端 /dev/refresh-token：校验 secret 后签发 HMAC token 并持久化。 */
-  const issueToken = async (secret: string): Promise<boolean> => {
+  /** 真实调后端 /dev/refresh-token：校验 secret 后签发 HMAC token 并持久化。
+   *  返回 null 表示成功，否则返回可读的失败原因（404 开关未开 / 403 密钥不符 / 网络不通）。 */
+  const issueToken = async (secret: string): Promise<string | null> => {
     setIssuing(true);
     try {
       // /dev/* 在根路径下，不受通道前缀影响（Vite proxy 转发 /dev/*）。
       const res = await fetch("/dev/refresh-token", {
         method: "POST",
         headers: { "Content-Type": "application/json" },
-        body: JSON.stringify({ secret, tenant_id: "dev" }),
+        body: JSON.stringify({ secret: normalizeSecret(secret), tenant_id: "dev" }),
       });
-      if (!res.ok) return false;
+      if (res.status === 404) return "后端没开 /dev/refresh-token：启动时需 ALLOW_DEV_TOKEN=true";
+      if (res.status === 403) return "密钥与后端 AUTH_SECRET 不一致（已忽略 AUTH_SECRET= 前缀，请核对值）";
+      if (res.status === 503) return "后端未配置 AUTH_SECRET，无法签发";
+      if (!res.ok) return `签发失败：HTTP ${res.status}`;
       const data = (await res.json()) as { token?: string };
-      if (!data.token) return false;
+      if (!data.token) return "后端未返回 token";
       localStorage.setItem(TOKEN_STORAGE_KEY, data.token);
-      return true;
+      return null;
     } catch {
-      return false;
+      return "连不上后端：检查后端是否在跑，以及 Vite 代理端口（BACKEND_PORT）是否一致";
     } finally {
       setIssuing(false);
     }
@@ -84,13 +88,13 @@ export function SettingsSheet({ open, onClose, health }: SettingsSheetProps) {
 
   /** 签发：存 secret → 调后端签发 → 更新 tokenValid / secretSaved。 */
   const onIssue = async () => {
-    const s = secretDraft.trim();
+    const s = normalizeSecret(secretDraft);
     if (!s) return;
     writeDevSecret(s);
     setSecretSaved(true);
-    const ok = await issueToken(s);
-    setTokenValid(ok);
-    toast(ok ? "已签发 live 凭证（/dev/refresh-token）" : "签发失败：后端未返回 token（检查后端与 AUTH_SECRET）", ok ? "success" : "error");
+    const err = await issueToken(s);
+    setTokenValid(!err);
+    toast(err ?? "已签发 live 凭证（/dev/refresh-token）", err ? "error" : "success");
   };
 
   /** 模拟失效：真实删除本地 token，后续 401 走 refresher 自动重签。 */
@@ -102,14 +106,14 @@ export function SettingsSheet({ open, onClose, health }: SettingsSheetProps) {
 
   /** 重新登录：用已存 secret 调后端重签；没有 secret 则提示先粘贴。 */
   const onRelogin = async () => {
-    const s = readDevSecret();
+    const s = normalizeSecret(readDevSecret() ?? "");
     if (!s) {
       toast("未存 AUTH_SECRET，先粘贴再签发", "error");
       return;
     }
-    const ok = await issueToken(s);
-    setTokenValid(ok);
-    toast(ok ? "已重新登录" : "重新登录失败（检查后端与 AUTH_SECRET）", ok ? "success" : "error");
+    const err = await issueToken(s);
+    setTokenValid(!err);
+    toast(err ?? "已重新登录", err ? "error" : "success");
   };
 
   return (

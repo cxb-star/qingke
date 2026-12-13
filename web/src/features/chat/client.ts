@@ -5,7 +5,7 @@ import { createApiClient, type ApiClient } from "../../api/client";
 import { useSettings } from "../settings/settingsStore";
 import { toast } from "../../components/ui/Toast";
 import { TOKEN_STORAGE_KEY } from "../../api/adapters";
-import { readDevSecret } from "../../api/hmac";
+import { readDevSecret, normalizeSecret } from "../../api/hmac";
 import type {
   KbDoc, KbListResult, KbSearchResult, KbStoreTarget, KbUploadResult,
 } from "../../api/types";
@@ -39,7 +39,7 @@ client.setTokenRefresher(async () => {
     const res = await fetch("/dev/refresh-token", {
       method: "POST",
       headers: { "Content-Type": "application/json" },
-      body: JSON.stringify({ secret, tenant_id: "dev" }),
+    body: JSON.stringify({ secret: normalizeSecret(secret), tenant_id: "dev" }),
     });
     if (!res.ok) return null;
     const data = (await res.json()) as { token?: string };
